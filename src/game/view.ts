@@ -1,29 +1,33 @@
 import { Board } from '../core/board';
 import { Cell, DX, DY, isMirror, type Level } from '../core/types';
 import type { Palette } from '../theme';
-import { arrowPath, SmoothPath } from './path';
+import { TrackPath } from './path';
 
 export interface ViewEvents {
-  onRemove(id: number, remaining: number): void;
-  onBlocked(id: number, by: number): void;
-  onImpact?(): void;
+  /** Nuoli lähti kohdasta `from` radallaan; `out` = liukuu ulos laudalta. */
+  onMove(id: number, from: number, out: boolean): void;
+  /** Napautettu nuoli ei liiku mihinkään. */
+  onBlocked(id: number): void;
+  onImpact?(moved: boolean): void;
   onLocked(id: number, keyId: number): void;
   /** Lauta on tyhjä ja viimeinen nuoli poistunut näkyvistä. */
   onCleared(): void;
   onZoom?(zoomed: boolean): void;
 }
 
+/** Kaikki liike on kohtia nuolen radalla: `from` → `to`, ruutuina. */
 interface Anim {
-  kind: 'exit' | 'bump' | 'shake';
+  kind: 'exit' | 'slide' | 'back' | 'shake';
   t0: number;
   dur: number;
-  path: SmoothPath;
-  dist: number;
+  from: number;
+  to: number;
   by: number;
   cell: number;
   hit: boolean;
 }
 
+const NUDGE = 0.34; // kuinka syvälle kärki painuu esteeseen törmätessä
 const BODY = 0.3; // viivan paksuus ruutuina
 const HEAD_TIP = 0.34;
 const HEAD_BASE = -0.12;
@@ -47,8 +51,8 @@ export class GameView {
   board!: Board;
   private pal!: Palette;
   private head = headPath();
-  private paths: SmoothPath[] = [];
-  private bodies: Path2D[] = [];
+  private paths: TrackPath[] = [];
+  private bodies: (Path2D | null)[] = [];
   private tones: number[] = [];
   private panel!: Path2D;
   private anims = new Map<number, Anim>();
@@ -94,10 +98,10 @@ export class GameView {
     new ResizeObserver(() => this.resize()).observe(canvas);
   }
 
-  load(level: Level, removed: number[] = []): void {
+  load(level: Level, moves: number[] = []): void {
     this.level = level;
     this.board = new Board(level);
-    for (const id of removed) this.board.remove(id);
+    for (const id of moves) this.board.move(id);
     this.anims.clear();
     this.flashes.clear();
     this.unlockT.clear();
@@ -109,12 +113,8 @@ export class GameView {
     this.enabled = true;
     this.pointers.clear();
     this.tapStart = this.pinch = null;
-    this.paths = level.arrows.map((a) => arrowPath(level, a.id));
-    this.bodies = this.paths.map((p) => {
-      const b = new Path2D();
-      p.trace(b, 0, p.length - 0.05);
-      return b;
-    });
+    this.paths = level.arrows.map((a) => new TrackPath(level, this.board.tracks[a.id], a.cells.length, a.dir));
+    this.bodies = level.arrows.map(() => null);
     this.tones = colourArrows(level);
     this.panel = new Path2D();
     const { w, h, cells } = level;
@@ -137,21 +137,17 @@ export class GameView {
     this.draw();
   }
 
-  /** Korostaa vapaan nuolen ja palauttaa sen, tai -1. */
-  hint(prefer?: number[], finger = false): number {
-    const free = this.board.freeArrows();
-    if (free.length === 0) return -1;
-    const keep = this.hintId >= 0 && free.includes(this.hintId) ? this.hintId : undefined;
-    this.hintId = keep ?? prefer?.find((id) => free.includes(id)) ?? this.mostUseful(free);
+  /** Korostaa nuolen. */
+  hint(id: number, finger = false): void {
+    this.hintId = id;
     this.finger = finger;
     // Tuodaan vihje näkyviin, jos lauta on zoomattu.
-    const p = this.paths[this.hintId].at(this.paths[this.hintId].length);
+    const p = this.point(id, 0.5);
     const s = this.toScreen(p.x, p.y);
     const r = this.area();
     if (this.zoom > 1 && (s.x < 24 || s.x > this.vw - 24 || s.y < r.top + 24 || s.y > r.bottom - 24))
       this.animateTo(this.zoom, p.x, p.y);
     this.draw();
-    return this.hintId;
   }
 
   clearHint(): void {
@@ -164,15 +160,14 @@ export class GameView {
     return this.hintId >= 0;
   }
 
-  /** Vapaa nuoli, jonka poisto vapauttaa eniten muita. */
-  private mostUseful(free: number[]): number {
-    const gain = new Map<number, number>();
-    for (const a of this.level.arrows) {
-      if (!this.board.alive[a.id]) continue;
-      const p = this.board.probe(a.id);
-      if (p.kind === 'blocked') gain.set(p.by, (gain.get(p.by) ?? 0) + 1);
-    }
-    return free.reduce((b, id) => ((gain.get(id) ?? 0) > (gain.get(b) ?? 0) ? id : b), free[0]);
+  private len(id: number): number {
+    return this.level.arrows[id].cells.length;
+  }
+
+  /** Piste paikallaan olevan nuolen rungolla, f = 0 häntä … 1 kärki. */
+  private point(id: number, f: number) {
+    const o = Math.max(0, this.board.off[id]);
+    return this.paths[id].at(this.paths[id].s(o + f * (this.len(id) - 1)));
   }
 
   // --- Näkymän geometria ---
@@ -248,8 +243,7 @@ export class GameView {
       let x = 0;
       let y = 0;
       this.level.arrows.forEach((a) => {
-        if (!this.board.alive[a.id]) return;
-        for (const c of a.cells) {
+        for (const c of this.board.cellsOf(a.id)) {
           x += (c % this.level.w) + 0.5;
           y += Math.floor(c / this.level.w) + 0.5;
           n++;
@@ -394,26 +388,27 @@ export class GameView {
     this.draw();
   };
 
-  /** Lähin nuoli toleranssin sisältä. Lähes tasatilanteessa vapaa nuoli
-   *  voittaa, jotta pienellä ruudulla ei tule virheitä sormen paksuudesta. */
+  /** Lähin nuoli toleranssin sisältä. Lähes tasatilanteessa liikkuva
+   *  nuoli voittaa, jotta pienellä ruudulla ei tule virheitä sormen paksuudesta. */
   pick(sx: number, sy: number): number {
     const p = this.toBoard(sx, sy);
     const tol = Math.max(0.95, 30 / this.cellSize);
     let best = -1;
     let bestD = tol;
     for (const a of this.level.arrows) {
-      if (!this.board.alive[a.id] || this.anims.get(a.id)?.kind === 'exit') continue;
+      const cells = this.board.cellsOf(a.id);
+      if (cells.length === 0) continue;
       let d = Infinity;
       const { w } = this.level;
-      for (let i = 1; i < a.cells.length; i++) {
-        const x0 = (a.cells[i - 1] % w) + 0.5;
-        const y0 = Math.floor(a.cells[i - 1] / w) + 0.5;
-        const x1 = (a.cells[i] % w) + 0.5;
-        const y1 = Math.floor(a.cells[i] / w) + 0.5;
+      for (let i = 1; i < cells.length; i++) {
+        const x0 = (cells[i - 1] % w) + 0.5;
+        const y0 = Math.floor(cells[i - 1] / w) + 0.5;
+        const x1 = (cells[i] % w) + 0.5;
+        const y1 = Math.floor(cells[i] / w) + 0.5;
         const t = clamp((p.x - x0) * (x1 - x0) + (p.y - y0) * (y1 - y0), 0, 1);
         d = Math.min(d, Math.hypot(p.x - x0 - (x1 - x0) * t, p.y - y0 - (y1 - y0) * t));
       }
-      if (d < bestD + 0.15 && this.board.isFree(a.id)) d -= 0.15;
+      if (d < bestD + 0.15 && this.board.canMove(a.id)) d -= 0.15;
       if (d < bestD) {
         bestD = d;
         best = a.id;
@@ -425,48 +420,76 @@ export class GameView {
   // --- Siirrot ---
 
   tap(id: number): void {
-    if (!this.enabled || !this.board.alive[id] || this.anims.has(id)) return;
+    if (!this.enabled || !this.board.alive(id)) return;
     const now = performance.now();
     const probe = this.board.probe(id);
-    const body = this.paths[id].length;
-    if (probe.kind === 'free') {
+    const from = this.board.off[id];
+    // Jos edellinen liuku on kesken, jatketaan siitä mihin se ehti.
+    const at = this.where(id, now);
+    if (probe.kind === 'locked') {
+      const keyId = this.level.arrows.findIndex((a) => a.key === probe.color && this.board.alive(a.id));
+      this.anims.set(id, { kind: 'shake', t0: now, dur: 380, from, to: from, by: keyId, cell: -1, hit: false });
+      if (keyId >= 0) this.flashes.set(keyId, { t0: now + 120, dx: 0, dy: 0 });
+      this.ev.onLocked(id, keyId);
+    } else if (probe.kind === 'exit') {
       // Matka jatkuu, kunnes häntäkin on ruudun reunan ulkopuolella.
-      const extra = body + Math.max(this.vw, this.vh) / this.cellSize / 6 + 2;
-      const path = arrowPath(this.level, id, probe.path, extra);
-      const dist = path.length - body;
+      const to = this.board.tracks[id].length + Math.max(this.vw, this.vh) / this.cellSize / 6 + 2;
+      this.anims.set(id, { kind: 'exit', t0: now, dur: clamp(260 + (to - at) * 17, 380, 900), from: at, to, by: -1, cell: -1, hit: false });
+      this.board.move(id);
       const key = this.level.arrows[id].key;
-      this.anims.set(id, {
-        kind: 'exit', t0: now, dur: clamp(260 + dist * 17, 380, 900), path, dist, by: -1, cell: -1, hit: false,
-      });
-      this.board.remove(id);
       if (key !== undefined)
         for (const a of this.level.arrows)
-          if (a.lock === key && this.board.alive[a.id] && !this.board.isLocked(a.id)) this.unlockT.set(a.id, now + 180);
-      if (this.hintId === id) this.hintId = -1;
+          if (a.lock === key && this.board.alive(a.id) && !this.board.isLocked(a.id)) this.unlockT.set(a.id, now + 180);
       if (this.board.remaining === 0) {
         this.enabled = false;
-        const c = this.level.arrows[id].cells;
-        const h = c[c.length - 1];
+        const c = this.board.tracks[id];
+        const h = c[from + this.len(id) - 1];
         this.clearedFrom = { x: (h % this.level.w) + 0.5, y: Math.floor(h / this.level.w) + 0.5 };
         this.clearedT = now + 320;
       }
-      this.ev.onRemove(id, this.board.remaining);
-    } else if (probe.kind === 'blocked') {
-      const path = arrowPath(this.level, id, [...probe.path, probe.cell]);
-      const dist = probe.path.length + 0.36;
-      this.anims.set(id, {
-        kind: 'bump', t0: now, dur: clamp(70 + dist * 24, 90, 340), path, dist, by: probe.by, cell: probe.cell, hit: false,
-      });
-      this.ev.onBlocked(id, probe.by);
+      this.moved(id);
+      this.ev.onMove(id, from, true);
     } else {
-      const keyId = this.level.arrows.findIndex((a) => a.key === probe.color && this.board.alive[a.id]);
+      const to = from + probe.steps;
       this.anims.set(id, {
-        kind: 'shake', t0: now, dur: 380, path: this.paths[id], dist: 0, by: keyId, cell: -1, hit: false,
+        kind: 'slide', t0: now, dur: clamp(70 + (to - at) * 30, 90, 420), from: at, to, by: probe.by, cell: probe.cell, hit: false,
       });
-      if (keyId >= 0) this.flashes.set(keyId, { t0: now + 120, dx: 0, dy: 0 });
-      this.ev.onLocked(id, keyId);
+      if (probe.steps > 0) {
+        this.board.move(id);
+        this.moved(id);
+        this.ev.onMove(id, from, false);
+      } else this.ev.onBlocked(id);
     }
     this.draw();
+  }
+
+  /** Palauttaa nuolen aiempaan kohtaan radallaan. */
+  undo(id: number, off: number): void {
+    const now = performance.now();
+    const at = Math.min(this.where(id, now), this.board.tracks[id].length);
+    this.board.place(id, off);
+    this.moved(id);
+    this.anims.set(id, { kind: 'back', t0: now, dur: clamp(160 + (at - off) * 14, 200, 420), from: at, to: off, by: -1, cell: -1, hit: false });
+    this.draw();
+  }
+
+  private moved(id: number) {
+    this.bodies[id] = null;
+    this.hintId = -1;
+    this.finger = false;
+  }
+
+  /** Nuolen näkyvä kohta radalla juuri nyt, animaatiot mukaan lukien. */
+  private where(id: number, now: number): number {
+    const a = this.anims.get(id);
+    const o = this.board.off[id];
+    if (!a) return o < 0 ? this.board.tracks[id].length : o;
+    const u = clamp((now - a.t0) / a.dur, 0, 1);
+    if (a.kind === 'exit') return a.from + (a.to - a.from) * (0.3 * u + 0.7 * u * u);
+    if (a.kind === 'back') return a.from + (a.to - a.from) * easeOut(u);
+    if (a.kind === 'shake') return a.from;
+    if (u < 1) return a.from + (a.to + NUDGE - a.from) * (u * u * 0.5 + u * 0.5);
+    return a.to + NUDGE * (1 - easeOut(clamp((now - a.t0 - a.dur) / 190, 0, 1)));
   }
 
   // --- Piirto ---
@@ -533,11 +556,11 @@ export class GameView {
     const intro = now - this.introT;
     const n = level.arrows.length;
     for (const a of level.arrows) {
-      if (!this.board.alive[a.id] || this.anims.has(a.id)) continue;
+      if (!this.board.alive(a.id) || this.anims.has(a.id)) continue;
       const g = easeOut(clamp((intro - (a.id / n) * 260) / 340, 0, 1));
       if (g < 1) {
         busy = true;
-        if (g > 0) this.paintArrow(a.id, this.paths[a.id], (g - 1) * this.paths[a.id].length, now, g);
+        if (g > 0) this.paintArrow(a.id, this.board.off[a.id], now, g, 0, g);
         continue;
       }
       const f = this.flashes.get(a.id);
@@ -563,12 +586,12 @@ export class GameView {
         ctx.globalAlpha = 0.3 + 0.2 * Math.sin(now / 260);
         ctx.strokeStyle = pal.accent;
         ctx.lineWidth = 0.78;
-        ctx.stroke(this.bodies[a.id]);
+        ctx.stroke(this.body(a.id));
         ctx.restore();
       }
       ctx.save();
       ctx.translate(dx, dy);
-      this.paintArrow(a.id, null, 0, now, 1, glow);
+      this.paintArrow(a.id, null, now, 1, glow);
       ctx.restore();
     }
 
@@ -576,39 +599,22 @@ export class GameView {
     for (const [id, a] of this.anims) {
       busy = true;
       const u = (now - a.t0) / a.dur;
-      if (a.kind === 'exit') {
-        if (u >= 1) {
-          this.anims.delete(id);
-          continue;
-        }
-        this.paintArrow(id, a.path, a.dist * (0.3 * u + 0.7 * u * u), now);
-      } else if (a.kind === 'bump') {
-        let k: number;
-        if (u < 1) k = u * u * 0.6 + u * 0.4;
-        else {
-          if (!a.hit) this.impact(a);
-          const back = (now - a.t0 - a.dur) / (150 + a.dist * 16);
-          if (back >= 1) {
-            this.anims.delete(id);
-            this.paintArrow(id, null, 0, now);
-            continue;
-          }
-          k = 1 - easeOut(back);
-        }
-        this.paintArrow(id, a.path, a.dist * k, now);
-      } else {
-        if (u >= 1) {
-          this.anims.delete(id);
-          this.paintArrow(id, null, 0, now);
-          continue;
-        }
-        ctx.save();
-        const d = level.arrows[id].dir;
-        ctx.translate(DY[d] * Math.sin(u * 22) * 0.1 * (1 - u), DX[d] * Math.sin(u * 22) * 0.1 * (1 - u));
-        this.paintArrow(id, null, 0, now);
-        ctx.restore();
+      if (a.kind === 'slide' && u >= 1 && !a.hit) this.impact(id, a);
+      if (a.kind === 'slide' ? now > a.t0 + a.dur + 190 : u >= 1) {
+        this.anims.delete(id);
+        if (a.kind !== 'exit') this.paintArrow(id, null, now);
+        continue;
       }
+      ctx.save();
+      if (a.kind === 'shake') {
+        const h = this.point(id, 1).a;
+        const k = Math.sin(u * 22) * 0.1 * (1 - u);
+        ctx.translate(-Math.sin(h) * k, Math.cos(h) * k);
+      }
+      this.paintArrow(id, this.where(id, now), now);
+      ctx.restore();
     }
+    if (this.pressed >= 0 && !this.anims.has(this.pressed)) this.paintPreview(this.pressed);
 
     if (this.clearedT) {
       busy = this.paintWave(now) || busy;
@@ -621,13 +627,51 @@ export class GameView {
     if (busy || this.unlockT.size) this.draw();
   }
 
-  private impact(a: Anim) {
+  private impact(id: number, a: Anim) {
     a.hit = true;
     const now = performance.now();
-    const from = a.path.at(a.path.length - 0.01);
-    if (a.by >= 0) this.flashes.set(a.by, { t0: now, dx: Math.cos(from.a), dy: Math.sin(from.a) });
+    const h = this.point(id, 1).a;
+    if (a.by >= 0) this.flashes.set(a.by, { t0: now, dx: Math.cos(h), dy: Math.sin(h) });
     else this.wallFlash = { cell: a.cell, t0: now };
-    this.ev.onImpact?.();
+    this.ev.onImpact?.(a.to > a.from);
+  }
+
+  private body(id: number): Path2D {
+    let b = this.bodies[id];
+    if (!b) {
+      b = new Path2D();
+      const p = this.paths[id];
+      const o = this.board.off[id];
+      p.trace(b, p.s(o), p.s(o + this.len(id) - 1) - 0.05);
+      this.bodies[id] = b;
+    }
+    return b;
+  }
+
+  /** Painettuna nuoli näyttää, minne se liukuisi ja mihin kärki jäisi. */
+  private paintPreview(id: number) {
+    const probe = this.board.probe(id);
+    if (probe.kind === 'locked' || probe.steps === 0 && probe.kind === 'slide') return;
+    const { ctx, pal } = this;
+    const p = this.paths[id];
+    const head = this.board.off[id] + this.len(id) - 1;
+    const end = p.s(head + probe.steps + (probe.kind === 'exit' ? 0.6 : 0));
+    const line = new Path2D();
+    p.trace(line, Math.min(end, p.s(head) + 0.5), end);
+    ctx.save();
+    ctx.globalAlpha = 0.55;
+    ctx.strokeStyle = ctx.fillStyle = pal.accent;
+    ctx.lineWidth = 0.12;
+    ctx.setLineDash([0.02, 0.3]);
+    ctx.stroke(line);
+    ctx.setLineDash([]);
+    const tip = p.at(end);
+    ctx.translate(tip.x, tip.y);
+    ctx.rotate(tip.a);
+    ctx.lineWidth = 0.14;
+    ctx.fill(this.head);
+    ctx.stroke(this.head);
+    ctx.restore();
   }
 
   private paintTiles(now: number) {
@@ -670,23 +714,27 @@ export class GameView {
     });
   }
 
-  /** Piirtää nuolen: `path` null = levossa (välimuistista), muuten ikkunana
-   *  polulla kohdasta `s` alkaen. `glow` = varoitusvärin osuus. */
-  private paintArrow(id: number, path: SmoothPath | null, s: number, now: number, alpha = 1, glow = 0) {
+  /** Piirtää nuolen kohtaan `o` radallaan; null = levossa (välimuistista).
+   *  `glow` = varoitusvärin osuus, `grow` = näkyvä osuus hännästä alkaen. */
+  private paintArrow(id: number, o: number | null, now: number, alpha = 1, glow = 0, grow = 1) {
     const { ctx, pal } = this;
     const a = this.level.arrows[id];
-    const rest = this.paths[id];
-    let body = this.bodies[id];
-    let tip = { x: 0, y: 0, a: 0 };
-    if (path) {
+    const path = this.paths[id];
+    const from = o ?? this.board.off[id];
+    const span = this.len(id) - 1;
+    const end = Math.max(path.s(from) + 0.06, path.s(from + span * grow));
+    let body: Path2D;
+    if (o === null) body = this.body(id);
+    else {
       body = new Path2D();
-      const end = Math.max(0.02, Math.min(s + rest.length, path.length - 1e-6));
-      path.trace(body, Math.max(0, s), Math.max(0.01, end - 0.05));
-      tip = path.at(end);
+      path.trace(body, path.s(from), end - 0.05);
+    }
+    const tip = path.at(end);
+    if (o !== null) {
       // Pehmennetään kärjen kääntymistä mutkissa.
       const lead = path.at(Math.max(0, end - 0.2));
-      tip.a = Math.atan2(tip.y - lead.y, tip.x - lead.x);
-    } else tip = rest.at(rest.length - 1e-6);
+      if (end > 0.2) tip.a = Math.atan2(tip.y - lead.y, tip.x - lead.x);
+    }
 
     const special = a.key ?? a.lock;
     const unlock = this.unlockT.get(id);
@@ -731,8 +779,7 @@ export class GameView {
         ctx.lineWidth = 0.12;
         ctx.stroke(body);
       }
-      const src = path ?? rest;
-      const mid = src.at(clamp(Math.max(0, s) + rest.length * 0.5 - 0.2, 0, src.length - 1e-6));
+      const mid = path.at(path.s(from + span * 0.5) - 0.15);
       this.paintBadge(mid.x, mid.y, special!, a.key !== undefined);
       ctx.globalAlpha = base;
     }
@@ -807,10 +854,9 @@ export class GameView {
   private paintFinger(now: number) {
     const { ctx, pal } = this;
     // Kohta nuolelta, jossa käsi mahtuu ruudulle.
-    const path = this.paths[this.hintId];
     let s = { x: 0, y: 0 };
     for (const f of [0.6, 0.4, 0.8, 0.2, 0]) {
-      const p = path.at(path.length * f);
+      const p = this.point(this.hintId, f);
       s = this.toScreen(p.x, p.y);
       if (s.x < this.vw - 62) break;
     }

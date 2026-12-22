@@ -1,4 +1,4 @@
-import { Cell, DX, DY, reflect, type Dir, type Level } from './types';
+import { Cell, DX, DY, isMirror, reflect, type Arrow, type Dir, type Level } from './types';
 
 /** Käy läpi ruudut, joiden kautta ruudusta `from` suuntaan `dir` lähtevä nuoli
  *  kulkee laudan reunan yli. `visit` palauttaa false, kun kulku pysähtyy.
@@ -25,24 +25,41 @@ export function walk(
   }
 }
 
+/** Nuolen kiinteä rata: runko hännästä kärkeen ja reitti ulos laudalta.
+ *  Nuoli on aina radan yhtenäinen pätkä, joten sen koko tila on yksi luku. */
+export function track(level: Level, a: Arrow): number[] {
+  const t = [...a.cells];
+  walk(level.w, level.h, level.cells, a.cells[a.cells.length - 1], a.dir, (c) => {
+    if (level.cells[c] === Cell.Wall) return false;
+    t.push(c);
+    return true;
+  });
+  return t;
+}
+
 export type Probe =
-  | { kind: 'free'; path: number[] }
-  /** `path` = vapaat ruudut ennen estettä, `cell` = esteen ruutu,
-   *  `by` = estävän nuolen id tai -1, jos este on seinä. */
-  | { kind: 'blocked'; path: number[]; cell: number; by: number }
+  /** Reitti on auki ulos asti. */
+  | { kind: 'exit'; steps: number }
+  /** Liukuu `steps` ruutua ja jää esteeseen (0 = ei liiku). `by` = estävä nuoli. */
+  | { kind: 'slide'; steps: number; by: number; cell: number }
   | { kind: 'locked'; color: number };
+
+export const GONE = -1;
 
 /** Pelin tila yhdellä laudalla. */
 export class Board {
   readonly occ: Int16Array;
-  readonly alive: boolean[];
+  readonly tracks: number[][];
+  /** Montako ruutua nuoli on edennyt radallaan; GONE = poistunut. */
+  readonly off: number[];
   remaining: number;
   /** Jäljellä olevien avainten määrä väreittäin. */
   private keys: number[] = [];
 
   constructor(readonly level: Level) {
     this.occ = new Int16Array(level.w * level.h).fill(-1);
-    this.alive = level.arrows.map(() => true);
+    this.tracks = level.arrows.map((a) => track(level, a));
+    this.off = level.arrows.map(() => 0);
     this.remaining = level.arrows.length;
     for (const a of level.arrows) {
       for (const c of a.cells) this.occ[c] = a.id;
@@ -50,69 +67,149 @@ export class Board {
     }
   }
 
+  alive(id: number): boolean {
+    return this.off[id] !== GONE;
+  }
+
+  /** Nuolen ruudut nyt, hännästä kärkeen. */
+  cellsOf(id: number): number[] {
+    const o = this.off[id];
+    return o === GONE ? [] : this.tracks[id].slice(o, o + this.level.arrows[id].cells.length);
+  }
+
   isLocked(id: number): boolean {
     const { lock } = this.level.arrows[id];
     return lock !== undefined && (this.keys[lock] ?? 0) > 0;
   }
 
+  /** Vapaat ruudut kärjen edessä, tai -1, jos reitti on auki ulos asti. */
+  private gap(id: number): number {
+    const t = this.tracks[id];
+    const head = this.off[id] + this.level.arrows[id].cells.length;
+    let k = head;
+    while (k < t.length && this.occ[t[k]] < 0) k++;
+    return k === t.length ? -1 : k - head;
+  }
+
+  canExit(id: number): boolean {
+    return this.alive(id) && !this.isLocked(id) && this.gap(id) < 0;
+  }
+
+  /** Muuttaako napautus mitään? */
+  canMove(id: number): boolean {
+    return this.alive(id) && !this.isLocked(id) && this.gap(id) !== 0;
+  }
+
   probe(id: number): Probe {
-    const { w, h, cells, arrows } = this.level;
-    const a = arrows[id];
-    if (this.isLocked(id)) return { kind: 'locked', color: a.lock! };
-    const path: number[] = [];
-    let hit = -1;
-    const out = walk(w, h, cells, a.cells[a.cells.length - 1], a.dir, (c) => {
-      if (this.occ[c] >= 0 || cells[c] === Cell.Wall) {
-        hit = c;
-        return false;
-      }
-      path.push(c);
-      return true;
-    });
-    if (out) return { kind: 'free', path };
-    return { kind: 'blocked', path, cell: hit, by: this.occ[hit] };
+    if (this.isLocked(id)) return { kind: 'locked', color: this.level.arrows[id].lock! };
+    const t = this.tracks[id];
+    const head = this.off[id] + this.level.arrows[id].cells.length;
+    const g = this.gap(id);
+    if (g < 0) return { kind: 'exit', steps: t.length - head };
+    const cell = t[head + g];
+    return { kind: 'slide', steps: g, cell, by: this.occ[cell] };
   }
 
-  isFree(id: number): boolean {
-    return this.alive[id] && this.probe(id).kind === 'free';
-  }
-
-  freeArrows(): number[] {
-    return this.level.arrows.filter((a) => this.isFree(a.id)).map((a) => a.id);
-  }
-
-  remove(id: number): void {
-    if (!this.alive[id]) return;
+  /** Asettaa nuolen kohtaan `o` radallaan (tai GONE). Toimii myös perumiseen. */
+  place(id: number, o: number): void {
     const a = this.level.arrows[id];
-    this.alive[id] = false;
-    this.remaining--;
-    for (const c of a.cells) this.occ[c] = -1;
-    if (a.key !== undefined) this.keys[a.key]--;
+    const t = this.tracks[id];
+    const old = this.off[id];
+    if (old === o) return;
+    const len = a.cells.length;
+    if (old !== GONE) for (let k = 0; k < len; k++) this.occ[t[old + k]] = -1;
+    if (o !== GONE) for (let k = 0; k < len; k++) this.occ[t[o + k]] = id;
+    this.off[id] = o;
+    const change = (o === GONE ? -1 : 0) + (old === GONE ? 1 : 0);
+    this.remaining += change;
+    if (a.key !== undefined) this.keys[a.key] += change;
+  }
+
+  /** Tekee siirron. Palauttaa false, jos nuoli ei liiku. */
+  move(id: number): boolean {
+    if (!this.canMove(id)) return false;
+    const g = this.gap(id);
+    this.place(id, g < 0 ? GONE : this.off[id] + g);
+    return true;
+  }
+
+  moves(): number[] {
+    const out: number[] = [];
+    for (let i = 0; i < this.off.length; i++) if (this.canMove(i)) out.push(i);
+    return out;
+  }
+
+  exits(): number[] {
+    return this.moves().filter((i) => this.canExit(i));
+  }
+
+  /** Nuolia on jäljellä, mutta mikään ei liiku. */
+  get stuck(): boolean {
+    return this.remaining > 0 && this.moves().length === 0;
   }
 }
 
-export interface Solution {
-  solvable: boolean;
-  /** Poistojärjestys (vajaa, jos taso ei ratkea). */
-  order: number[];
-  /** Poistokierrokset: jokaisella poistetaan kaikki silloin vapaat. */
-  waves: number[][];
+/** Poistaa kaikki vapaat nuolet, kunnes vapaita ei ole. */
+export function sweep(b: Board, log?: number[]): void {
+  for (let again = true; again; ) {
+    again = false;
+    for (let i = 0; i < b.off.length; i++)
+      if (b.canExit(i)) {
+        b.place(i, GONE);
+        log?.push(i);
+        again = true;
+      }
+  }
 }
 
-/** Ahne ratkaisija. Poisto vain vapauttaa ruutuja ja lukkoja, joten ahneus
- *  tyhjentää laudan täsmälleen silloin, kun taso on ratkaistavissa. */
-export function solve(level: Level): Solution {
+/**
+ * Etsii siirtosarjan, joka tyhjentää laudan nykytilasta, tai palauttaa null.
+ * Syvyyshaku: vapaat pois ensin, sitten kokeillaan liu'utuksia. Jos se ei
+ * riitä, toinen kierros kokeilee myös vapaan nuolen säästämistä pysäyttimeksi.
+ * Haku on rajattu tiloina, joten tulos on deterministinen.
+ */
+export function solveFrom(b: Board, budget = 3000): number[] | null {
+  for (const eager of [true, false]) {
+    const seen = new Set<string>();
+    const path: number[] = [];
+    let nodes = 0;
+    const visit = (): boolean => {
+      const mark = path.length;
+      const before = eager ? [...b.off] : null;
+      if (eager) sweep(b, path);
+      if (b.remaining === 0) return true;
+      const key = b.off.join();
+      if (nodes < budget && !seen.has(key)) {
+        seen.add(key);
+        nodes++;
+        for (const id of b.moves()) {
+          const old = b.off[id];
+          b.move(id);
+          path.push(id);
+          if (visit()) return true;
+          path.pop();
+          b.place(id, old);
+        }
+      }
+      if (before) while (path.length > mark) {
+        const id = path.pop()!;
+        b.place(id, before[id]);
+      }
+      return false;
+    };
+    const start = [...b.off];
+    const ok = visit();
+    start.forEach((o, i) => b.place(i, o));
+    if (ok) return path;
+    if (nodes >= budget) continue;
+  }
+  return null;
+}
+
+/** Tarkistaa siirtosarjan pelaamalla sen alusta loppuun. */
+export function replays(level: Level, moves: number[]): boolean {
   const b = new Board(level);
-  const order: number[] = [];
-  const waves: number[][] = [];
-  while (b.remaining > 0) {
-    const free = b.freeArrows();
-    if (free.length === 0) return { solvable: false, order, waves };
-    for (const id of free) b.remove(id);
-    order.push(...free);
-    waves.push(free);
-  }
-  return { solvable: true, order, waves };
+  return moves.every((id) => b.move(id)) && b.remaining === 0;
 }
 
 /** Rakenteen tarkistus: palauttaa löydetyt virheet. */
@@ -136,16 +233,15 @@ export function validate(level: Level): string[] {
           errs.push(`nuolen ${i} kärki osoittaa väärin`);
       }
     });
-    const own = new Set(a.cells);
-    const visited = new Set<number>();
-    walk(w, h, cells, a.cells[a.cells.length - 1], a.dir, (c) => {
-      if (own.has(c)) errs.push(`nuoli ${i} estää itseään`);
-      if (cells[c] === Cell.Wall) errs.push(`nuoli ${i} osoittaa seinään`);
-      if (visited.has(c)) errs.push(`nuolen ${i} reitti risteää itsensä kanssa`);
-      visited.add(c);
-      return !own.has(c) && cells[c] !== Cell.Wall;
-    });
+    const t = track(level, a);
+    if (new Set(t).size !== t.length) errs.push(`nuoli ${i} estää itseään`);
+    if (!walk(w, h, cells, a.cells[a.cells.length - 1], a.dir, (c) => cells[c] !== Cell.Wall))
+      errs.push(`nuoli ${i} osoittaa seinään`);
     if (a.lock !== undefined && !arrows.some((k) => k.key === a.lock)) errs.push(`lukolta ${i} puuttuu avain`);
   });
   return errs;
 }
+
+/** Nuolet, joiden rata kulkee kääntölaatan kautta. */
+export const mirrorUsers = (level: Level): number[] =>
+  level.arrows.filter((a) => track(level, a).some((c) => isMirror(level.cells[c]))).map((a) => a.id);

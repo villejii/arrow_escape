@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { solve, validate } from '../src/core/board';
+import { Board, replays, solveFrom, validate } from '../src/core/board';
 import { makeDaily } from '../src/core/levels';
 import { completeDaily, dayBefore, dayKey, liveStreak } from '../src/daily';
 
@@ -11,12 +11,14 @@ describe('Päivän pulma', () => {
     for (let i = 0; i < 120; i++) {
       const key = dayKey(new Date(2027, 0, 1 + i, 12));
       const l = makeDaily(key);
-      expect(solve(l).solvable, key).toBe(true);
+      expect(replays(l, solveFrom(new Board(l))!), key).toBe(true);
       expect(validate(l), key).toEqual([]);
       if (i % 10 === 0) expect(makeDaily(key)).toEqual(l);
       seen.add(JSON.stringify(l));
     }
     expect(seen.size).toBe(120);
+    // Väärä kello tai kaukainen tulevaisuus ei kaada peliä.
+    for (const key of ['2020-01-01', '2035-06-01']) expect(validate(makeDaily(key))).toEqual([]);
   }, 60000);
 
   it('laskee putken kuukauden vaihteen yli eikä rankaise tauosta', () => {

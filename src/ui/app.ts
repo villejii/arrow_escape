@@ -1,5 +1,5 @@
 import { completeDaily, dayKey, liveStreak } from '../daily';
-import { gapCrossers, mirrorUsers } from '../core/generator';
+import { Board, solveFrom } from '../core/board';
 import { GEN_VERSION, INTRO, isBig, makeDaily, makeLevel } from '../core/levels';
 import { hashSeed } from '../core/rng';
 import type { Level } from '../core/types';
@@ -21,9 +21,15 @@ export class App {
   /** Päivän pulman päivä, tai null, kun pelataan tasopolkua. */
   private day: string | null = null;
   private data!: Level;
-  private removed: number[] = [];
-  private mistakes = 0;
-  /** Peräkkäiset onnistumiset; virhe nollaa, aika ei. */
+  /** Tehdyt siirrot: nuoli ja kohta, josta se lähti. */
+  private history: { id: number; from: number }[] = [];
+  private undos = 0;
+  private hints = 0;
+  /** Peräkkäiset perumiset lasketaan yhdeksi. */
+  private undoing = false;
+  /** Montako siirtoa Peru-nappi peruu kerralla (vihje voi ehdottaa useampaa). */
+  private undoCount = 1;
+  /** Peräkkäiset poistumiset; peruminen ja tukkoon napautus nollaavat, aika ei. */
   private chain = 0;
   readonly sound = new Sound();
   private cache = new Map<string, Level>();
@@ -35,6 +41,7 @@ export class App {
   private ui = el('div', { class: 'ui' });
   private titleEl = el('b');
   private leftEl = el('span');
+  private undoBtn!: HTMLButtonElement;
   private zoomBtn!: HTMLButtonElement;
   readonly view: GameView;
 
@@ -45,11 +52,12 @@ export class App {
     this.view = new GameView(
       this.canvas,
       {
-        onRemove: (id, left) => this.onRemove(id, left),
+        onMove: (id, from, out) => this.onMove(id, from, out),
         onBlocked: () => this.onBlocked(),
-        onImpact: () => {
-          this.sound.thud();
-          this.buzz([22, 30, 10]);
+        onImpact: (moved) => {
+          if (moved) this.sound.settle();
+          else this.sound.thud();
+          this.buzz(moved ? 14 : [22, 30, 10]);
         },
         onLocked: () => {
           this.sound.locked();
@@ -260,42 +268,58 @@ export class App {
   private begin(what: number | string): void {
     this.data = this.get(what);
     const run = this.day ? this.save.dailyRun : this.save.run;
-    const resume = run?.id === String(what) && run.removed.length < this.data.arrows.length;
-    this.removed = resume ? [...run.removed] : [];
-    this.mistakes = resume ? run.mistakes : 0;
-    this.chain = 0;
+    this.history = [];
+    this.undos = this.hints = this.chain = 0;
+    this.undoing = false;
+    let moves: number[] = [];
+    if (run?.id === String(what)) {
+      // Toistetaan tallennetut siirrot, jotta myös peruminen toimii jatkettaessa.
+      const b = new Board(this.data);
+      const history = run.moves.map((id) => ({ id, from: b.off[id], ok: b.move(id) }));
+      if (history.every((m) => m.ok) && b.remaining > 0) {
+        this.history = history;
+        moves = run.moves;
+        this.undos = run.undos;
+        this.hints = run.hints;
+      }
+    }
     this.show('game');
-    this.view.load(this.data, this.removed);
-    this.updateLeft();
+    this.view.load(this.data, moves);
+    this.refresh();
     this.introduce();
   }
 
   private setRun(on: boolean): void {
-    const run = on ? { id: this.day ?? String(this.level), gen: GEN_VERSION, removed: this.removed, mistakes: this.mistakes } : null;
+    const run = on ? { id: this.day ?? String(this.level), gen: GEN_VERSION, moves: this.history.map((m) => m.id), undos: this.undos, hints: this.hints } : null;
     if (this.day) this.save.dailyRun = run;
     else this.save.run = run;
     store(this.save);
   }
 
-  /** Uuden elementin esittely: yksi lause ja sormi oikean nuolen päällä. */
+  /** Uuden asian esittely yhdellä lauseella ja alussa sormella. */
   private introduce(): void {
-    const what = this.day || this.removed.length ? undefined : INTRO[this.level];
-    if (!what) return this.touchIdle();
-    this.ui.append(el('p', { class: 'toast', role: 'status' }, t.intro[what]));
-    // Uuden elementin toiminnassa näyttävät nuolet, jos sellaisia on.
-    const l = this.data;
-    const demo =
-      what === 'mirror' ? mirrorUsers(l) : what === 'shape' ? gapCrossers(l) : what === 'lock' ? l.arrows.filter((a) => a.key !== undefined).map((a) => a.id) : null;
-    if (demo) this.idle = window.setTimeout(() => this.view.hint(demo, true), 100);
+    const what = this.day || this.history.length ? undefined : INTRO[this.level];
+    if (what) this.toast(t.intro[what]);
+    this.touchIdle();
+  }
+
+  private toast(text: string, alarm = false, count = 1): void {
+    this.ui.querySelector('.toast')?.remove();
+    this.undoBtn.classList.toggle('pulse', alarm);
+    this.undoCount = count;
+    this.undoBtn.lastChild!.textContent = count > 1 ? t.undoMany(count) : t.undo;
+    if (text) this.ui.append(el('p', { class: 'toast', role: 'status' }, text));
   }
 
   private game(): Node[] {
     this.titleEl.textContent = this.day ? t.daily : t.level(this.level);
+    this.undoBtn = el('button', { class: 'tool wide undo', onclick: () => this.undo() }, icon('undo'), t.undo);
     this.zoomBtn = this.iconButton('zoomIn', t.zoomIn, () => this.view.toggleZoom(), 'tool');
     return [
       el('header', { class: 'bar over' }, this.iconButton('back', t.back, () => this.show('home')), el('div', { class: 'status' }, this.titleEl, this.leftEl), this.iconButton('restart', t.restart, () => this.restart())),
       el('footer', { class: 'bar over tools' },
-        el('button', { class: 'tool wide', onclick: () => this.view.hint() }, icon('hint'), t.hint),
+        this.undoBtn,
+        el('button', { class: 'tool wide', onclick: () => this.hint() }, icon('hint'), t.hint),
         this.zoomBtn),
     ];
   }
@@ -314,49 +338,102 @@ export class App {
     else this.play(this.level);
   }
 
-  private updateLeft(): void {
-    const n = this.view.board.remaining;
-    this.leftEl.textContent = n ? t.left(n) : '\u00a0';
+  private refresh(): void {
+    const b = this.view.board;
+    this.leftEl.textContent = b.remaining ? t.left(b.remaining) : '\u00a0';
+    this.undoBtn.disabled = this.history.length === 0 || b.remaining === 0;
+    if (b.stuck) {
+      this.toast(t.stuck, true);
+      this.sound.stuck();
+    }
   }
 
-  private onRemove(id: number, left: number): void {
-    this.removed.push(id);
-    this.sound.slide(this.chain++);
+  private onMove(id: number, from: number, out: boolean): void {
+    this.history.push({ id, from });
+    this.undoing = false;
+    const left = this.view.board.remaining;
+    if (out) {
+      this.sound.slide(this.chain++);
+      const key = this.data.arrows[id].key;
+      if (key !== undefined && this.data.arrows.some((a) => a.lock === key)) this.sound.unlockChime();
+    } else this.sound.glide();
     this.buzz(8);
-    const key = this.data.arrows[id].key;
-    if (key !== undefined && this.data.arrows.some((a) => a.lock === key)) this.sound.unlockChime();
-    this.updateLeft();
+    // Esittelyteksti saa näkyä hetken, muut väistyvät heti.
+    if (this.history.length >= 3 || !INTRO[this.level] || this.undoBtn.classList.contains('pulse')) this.toast('');
+    this.refresh();
     this.touchIdle();
-    if (this.removed.length >= 3) this.ui.querySelector('.toast')?.remove();
     if (left === 0) {
       // Tulos talteen heti, ei vasta animaation jälkeen.
-      const s = starsFor(this.mistakes, this.data.arrows.length);
+      const s = starsFor(this.undos, this.hints);
       if (this.day) this.save.daily = completeDaily(this.save.daily, this.day, s);
       else this.save.stars[this.level] = Math.max(this.save.stars[this.level] ?? 0, s);
     }
     this.setRun(left > 0);
   }
 
-  private onBlocked(): void {
-    this.mistakes++;
+  private undo(): void {
+    if (this.view.board.remaining === 0) return;
+    const back = this.history.splice(-this.undoCount);
+    if (back.length === 0) return;
+    if (!this.undoing) this.undos++;
+    this.undoing = true;
     this.chain = 0;
+    this.sound.undo();
+    // Viimeisin ensin; monta kertaa liikkunut nuoli palaa ensimmäiseen kohtaansa.
+    for (const m of back.reverse()) this.view.undo(m.id, m.from);
+    this.toast('');
+    this.refresh();
+    this.setRun(true);
     this.touchIdle();
+  }
+
+  /** Näyttää seuraavan siirron. Jos nykytilasta ei pääse läpi, kertoo
+   *  montako siirtoa pitää perua, että pääsee. */
+  private hint(): void {
+    const b = this.view.board;
+    if (b.remaining === 0 || this.view.hinting) return;
+    const plan = solveFrom(b);
+    if (plan) {
+      this.view.hint(plan[0]);
+      this.toast('');
+    } else {
+      const old = new Board(this.data);
+      const at = this.history.map((m) => {
+        const before = [...old.off];
+        old.move(m.id);
+        return before;
+      });
+      let n = 1;
+      for (; n < at.length; n++) {
+        at[at.length - n].forEach((o, id) => old.place(id, o));
+        if (solveFrom(old)) break;
+      }
+      this.toast(t.lost, true, n);
+    }
+    this.hints++;
     this.setRun(true);
   }
 
-  /** Alkutasoilla sormi näyttää mallia: heti tasolla 1, muuten vasta, jos
-   *  pelaaja epäröi. */
+  private onBlocked(): void {
+    this.chain = 0;
+    this.touchIdle();
+  }
+
+  /** Kahdella ensimmäisellä tasolla sormi näyttää mallia: ensin heti, sitten
+   *  vasta, jos pelaaja epäröi. Myöhemmin miettimistä ei häiritä. */
   private touchIdle(): void {
     clearTimeout(this.idle);
-    if (this.day || this.level > 5 || this.screen !== 'game') return;
-    const first = this.level === 1 && this.removed.length < 2;
-    this.idle = window.setTimeout(() => this.view.board.remaining && this.view.hint(undefined, true), first ? 100 : 5000);
+    if (this.day || this.level > 2 || this.screen !== 'game') return;
+    this.idle = window.setTimeout(() => {
+      const plan = this.view.board.remaining ? solveFrom(this.view.board) : null;
+      if (plan) this.view.hint(plan[0], true);
+    }, this.history.length < 2 ? 100 : 5000);
   }
 
   private onCleared(): void {
     if (this.screen !== 'game') return;
     clearTimeout(this.idle);
-    const s = starsFor(this.mistakes, this.data.arrows.length);
+    const s = starsFor(this.undos, this.hints);
     this.sound.win(s);
     this.buzz([10, 60, 10, 60, 25]);
     const pool = s === 3 ? t.winPerfect : t.winGood;
@@ -367,7 +444,7 @@ export class App {
     const sheet = el('section', { class: 'sheet' },
       stars,
       el('h2', {}, pool[(day ? hashSeed(day) : this.level) % pool.length]),
-      el('p', {}, day ? `${streak > 1 ? t.streak(streak) : t.dailyTotal(this.save.daily.total)} · ${t.dailyTomorrow}` : t.mistakes(this.mistakes)),
+      el('p', {}, day ? `${streak > 1 ? t.streak(streak) : t.dailyTotal(this.save.daily.total)} · ${t.dailyTomorrow}` : t.help(this.undos, this.hints)),
       el('button', { class: 'primary', onclick: () => this.play(day ? cur : this.level + 1) }, day ? t.play(cur) : t.next),
       el('div', { class: 'row' },
         el('button', { class: 'plain', onclick: () => this.restart() }, t.again),

@@ -33,7 +33,14 @@ const fi = {
   starsTotal: (n: number) => (n === 1 ? '1 tähti' : `${n} tähteä`),
   winPerfect: ['Virheetön!', 'Puhdasta työtä!', 'Täydellistä!', 'Kuin tanssia!'],
   winGood: ['Hienoa!', 'Lauta on tyhjä!', 'Hyvin meni!', 'Selvitetty!'],
-  mistakes: (n: number) => (n === 0 ? 'Ei yhtään tömähdystä' : n === 1 ? '1 tömähdys' : `${n} tömähdystä`),
+  help: (undos: number, hints: number) =>
+    [undos && (undos === 1 ? '1 peruminen' : `${undos} perumista`), hints && (hints === 1 ? '1 vihje' : `${hints} vihjettä`)]
+      .filter(Boolean)
+      .join(', ') || 'Omin päin alusta loppuun',
+  undo: 'Peru',
+  stuck: 'Jumissa! Peru siirto tai aloita alusta.',
+  undoMany: (n: number) => `Peru ${n}`,
+  lost: 'Tästä ei löydy tietä ulos',
   dailyDone: 'Ratkaistu tänään',
   dailyNew: 'Uusi pulma odottaa',
   streak: (n: number) => (n === 1 ? '1 päivä' : `${n} päivän putki`),
@@ -41,11 +48,13 @@ const fi = {
   dailyTomorrow: 'Huomenna uusi pulma',
   /** Lyhyt esittely, kun uusi elementti tulee vastaan ensi kerran. */
   intro: {
+    slide: 'Estetty nuoli jää esteen eteen',
+    stuck: 'Järjestys ratkaisee. Aina voi perua.',
+    peek: 'Paina pitkään: näet, mihin nuoli liukuu',
     shape: 'Nuolet liukuvat aukkojen yli',
     wall: 'Seinä ei väisty',
     lock: 'Avainnuoli avaa samanvärisen lukon',
     mirror: 'Laatta kääntää nuolen',
-    zoom: 'Nipistä tai lähennä painikkeesta',
   },
 };
 

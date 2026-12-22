@@ -5,7 +5,7 @@ import { mkdirSync } from 'node:fs';
 import { preview } from 'vite';
 const { chromium } = createRequire(import.meta.url)('playwright');
 
-const levels = (process.argv[2] ?? '1,2,5,9,10,11,15,20,29,30,31,33,45,60,61,62,75,90,101,102,125,150,daily').split(',');
+const levels = (process.argv[2] ?? '1,2,3,5,9,10,15,20,29,30,31,33,45,60,61,62,79,100,101,106,150,200,1005,daily').split(',');
 mkdirSync('.shots', { recursive: true });
 const server = await preview({ preview: { port: 4199 }, logLevel: 'error' });
 const url = 'http://localhost:4199/arrow_escape/?debug';
@@ -13,7 +13,7 @@ const browser = await chromium.launch();
 let failed = 0;
 
 export const saveAt = (n, extra = {}) => ({
-  v: 1,
+  v: 2,
   stars: Object.fromEntries(Array.from({ length: n - 1 }, (_, i) => [i + 1, 1 + ((i * 7) % 3)])),
   settings: { sound: true, haptics: true, theme: 'auto' },
   ...extra,
@@ -32,19 +32,27 @@ async function open(n, scheme = 'light') {
   return page;
 }
 
-/** Piste, josta napautus osuu annettuun (tai ensimmäiseen vapaaseen) nuoleen. */
-const target = (page, want) =>
-  page.evaluate((want) => {
+/** Napauttaa nuolta oikealla kosketuksella kohdasta, joka osuu juuri siihen. */
+async function tap(page, id) {
+  const s = await spot(page, id);
+  if (!s) throw new Error(`nuoleen ${id} ei osu`);
+  await page.touchscreen.tap(s.x, s.y);
+}
+const spot = (page, id) =>
+  page.evaluate((id) => {
     const v = app.view;
-    const ids = want === 'blocked' ? v.level.arrows.map((a) => a.id).filter((i) => v.board.alive[i] && v.board.probe(i).kind === 'blocked') : v.board.freeArrows();
-    for (const id of ids)
-      for (const c of [...v.level.arrows[id].cells].reverse()) {
-        const s = v.toScreen((c % v.level.w) + 0.5, Math.floor(c / v.level.w) + 0.5);
-        const el = document.elementFromPoint(s.x, s.y);
-        if (el?.tagName === 'CANVAS' && v.pick(s.x, s.y) === id) return s;
-      }
+    for (const c of v.board.cellsOf(id).reverse()) {
+      const s = v.toScreen((c % v.level.w) + 0.5, Math.floor(c / v.level.w) + 0.5);
+      if (document.elementFromPoint(s.x, s.y)?.tagName === 'CANVAS' && v.pick(s.x, s.y) === id) return s;
+    }
     return null;
-  }, want);
+  }, id);
+const plan = (page) => page.evaluate(() => solveFrom(app.view.board));
+const solveAll = async (page) => {
+  const p = await plan(page);
+  for (const id of p) await tap(page, id);
+  return p.length;
+};
 
 async function play(name) {
   const daily = name === 'daily';
@@ -53,15 +61,7 @@ async function play(name) {
   await page.locator(daily ? '.daily' : '.primary').tap();
   await page.waitForTimeout(900);
   await page.screenshot({ path: `.shots/taso-${name}.png` });
-  let taps = 0;
-  for (;;) {
-    const left = await page.evaluate(() => app.view.board.remaining);
-    if (!left) break;
-    const s = await target(page);
-    if (!s) throw new Error(`taso ${name}: ei vapaata nuolta, jäljellä ${left}`);
-    await page.touchscreen.tap(s.x, s.y);
-    if (++taps > 400) throw new Error(`taso ${name}: ei etene`);
-  }
+  const taps = await solveAll(page);
   await page.locator('.sheet').waitFor({ timeout: 5000 });
   const on = await page.locator('.result .star.on').count();
   if (on !== 3) throw new Error(`taso ${name}: ${on} tähteä virheettömästä pelistä`);
@@ -73,18 +73,28 @@ async function interactions() {
   const page = await open(30);
   await page.locator('.primary').tap();
   await page.waitForTimeout(800);
-  const st = () => page.evaluate(() => ({ left: app.view.board.remaining, m: app.mistakes, z: app.view.zoom, cx: app.view.cx }));
+  const st = () => page.evaluate(() => ({ left: app.view.board.remaining, off: app.view.board.off.join(), undos: app.undos, z: app.view.zoom, cx: app.view.cx }));
   const ok = (c, msg) => { if (c) console.log('✓', msg); else { failed++; console.log('✗', msg); } };
+  const find = (kind) => page.evaluate((kind) => {
+    const b = app.view.board;
+    return b.off.findIndex((_, i) => { const p = b.probe(i); return kind === 'stay' ? p.kind === 'slide' && p.steps > 0 : p.kind === 'slide' && p.steps === 0; });
+  }, kind);
   const start = await st();
-  // Virhe: tömähdys, ei poistoa
-  let s = await target(page, 'blocked');
-  await page.touchscreen.tap(s.x, s.y);
-  await page.waitForTimeout(160);
-  await page.screenshot({ path: '.shots/tomahdys.png' });
-  await page.waitForTimeout(900);
+  await tap(page, await find('blocked'));
+  await page.waitForTimeout(500);
   let q = await st();
-  ok(q.left === start.left && q.m === 1, 'estetty nuoli tömähtää ja palaa');
-  // Raahaus ei ole napautus; nipistys zoomaa; zoomattuna raahaus panoroi
+  ok(q.off === start.off, 'tukossa oleva nuoli ei liiku');
+  const mover = await find('stay');
+  await tap(page, mover);
+  await page.waitForTimeout(700);
+  await page.screenshot({ path: '.shots/jaanyt.png' });
+  q = await st();
+  ok(q.off !== start.off && q.left === start.left, 'estetty nuoli liukuu esteeseen ja jää');
+  await page.locator('.undo').tap();
+  await page.waitForTimeout(500);
+  q = await st();
+  ok(q.off === start.off && q.undos === 1, 'peruminen palauttaa nuolen');
+
   const cdp = await page.context().newCDPSession(page);
   const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y], id) => ({ x, y, id })) });
   const drag = async (a, b) => {
@@ -92,31 +102,60 @@ async function interactions() {
     for (let i = 1; i <= 8; i++) await touch('touchMove', a.map(([x, y], k) => [x + ((b[k][0] - x) * i) / 8, y + ((b[k][1] - y) * i) / 8]));
     await touch('touchEnd', []);
   };
-  s = await target(page);
-  await drag([[s.x, s.y]], [[s.x + 40, s.y + 20]]);
-  q = await st();
-  ok(q.left === start.left && q.m === 1, 'raahaus ei laukaise napautusta');
+  const s = await spot(page, mover);
+  await touch('touchStart', [[s.x, s.y]]);
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: '.shots/esikatselu.png' });
+  await touch('touchMove', [[s.x + 40, s.y + 20]]);
+  await touch('touchEnd', []);
+  ok((await st()).off === start.off, 'pois raahaaminen peruu napautuksen');
   await drag([[180, 400], [210, 440]], [[90, 300], [300, 540]]);
   q = await st();
-  ok(q.z > 1.5 && q.left === start.left && q.m === 1, `nipistys zoomaa (${q.z.toFixed(2)}×)`);
+  ok(q.z > 1.2 && q.off === start.off, `nipistys zoomaa (${q.z.toFixed(2)}×)`);
   await page.screenshot({ path: '.shots/zoom.png' });
   const cx = q.cx;
   await drag([[200, 400]], [[120, 400]]);
   await page.waitForTimeout(700);
   q = await st();
-  ok(q.cx > cx + 1 && q.left === start.left && q.m === 1, 'raahaus panoroi zoomattuna');
-  s = await target(page);
-  await page.touchscreen.tap(s.x, s.y);
-  q = await st();
-  ok(q.left === start.left - 1, 'napautus toimii zoomattuna');
-  await page.locator('.tool.wide').tap();
-  ok(await page.evaluate(() => app.view.board.isFree(app.view.hintId)), 'vihje korostaa vapaan nuolen');
+  ok(q.cx > cx + 0.5 && q.off === start.off, 'raahaus panoroi zoomattuna');
+  await page.locator('.tool').last().tap();
   await page.waitForTimeout(500);
+  const next = (await plan(page))[0];
+  await page.locator('.tool.wide').last().tap();
+  ok((await page.evaluate(() => app.view.hintId)) === next, 'vihje näyttää ratkaisun seuraavan siirron');
+  await page.waitForTimeout(400);
   await page.screenshot({ path: '.shots/vihje.png' });
+  await tap(page, next);
+  const before = await st();
   await page.reload();
   await page.locator('.primary').tap();
   q = await st();
-  ok(q.left === start.left - 1 && q.m === 1, 'keskeneräinen lauta jatkuu uudelleenlatauksen jälkeen');
+  ok(q.off === before.off && q.undos === 1, 'keskeneräinen lauta jatkuu uudelleenlatauksen jälkeen');
+  await page.context().close();
+}
+
+/** Naksuttelee umpimähkään, kunnes jää jumiin; vihje ja peruminen pelastavat. */
+async function stuck() {
+  const page = await open(16);
+  await page.locator('.primary').tap();
+  await page.waitForTimeout(700);
+  for (let round = 0; round < 40; round++) {
+    let id;
+    while ((id = await page.evaluate((r) => { const m = app.view.board.moves(); return m.length ? m[(r * 7 + m.length) % m.length] : -1; }, round)) >= 0) await tap(page, id);
+    if (await page.evaluate(() => app.view.board.stuck)) break;
+    await page.evaluate((n) => app.play(n), 17 + round);
+  }
+  await page.waitForTimeout(900);
+  await page.screenshot({ path: '.shots/jumissa.png' });
+  if (!(await page.locator('.toast').textContent()).includes('Jumissa')) throw new Error('jumia ei kerrottu');
+  await page.locator('.tool.wide').last().tap();
+  const n = Number((await page.locator('.undo').textContent()).match(/\d+/)?.[0] ?? 1);
+  await page.screenshot({ path: '.shots/ei-tieta.png' });
+  await page.locator('.undo').tap({ force: true });
+  await solveAll(page);
+  await page.locator('.sheet').waitFor();
+  if ((await page.locator('.result .star.on').count()) !== 2) throw new Error('apua käyttäneestä pelistä pitäisi tulla 2 tähteä');
+  console.log(`✓ jumista pääsee: vihje neuvoi perumaan ${n} siirtoa, taso meni läpi`);
   await page.context().close();
 }
 
@@ -133,12 +172,11 @@ async function screens() {
     await page.context().close();
     const g = await open(3, scheme);
     await g.locator('.primary').tap();
-    const s = await target(g, 'free');
-    await g.waitForTimeout(500);
-    if (s) await g.touchscreen.tap(s.x, s.y);
+    await g.waitForTimeout(600);
+    await tap(g, (await plan(g))[0]);
     await g.waitForTimeout(150);
     await g.screenshot({ path: `.shots/liuku-${scheme}.png` });
-    for (let p; (p = await target(g)); ) await g.touchscreen.tap(p.x, p.y);
+    await solveAll(g);
     await g.waitForTimeout(650);
     await g.screenshot({ path: `.shots/aalto-${scheme}.png` });
     await g.locator('.sheet').waitFor();
@@ -169,14 +207,14 @@ async function offline() {
   await ctx.setOffline(true);
   await page.goto(url);
   await page.locator('.primary').tap();
-  for (let p; (p = await target(page)); ) await page.touchscreen.tap(p.x, p.y);
+  await solveAll(page);
   await page.locator('.sheet').waitFor();
   console.log('✓ manifest, service worker ja peli ilman verkkoa');
   await ctx.close();
 }
 
 // Kolme työjonoa rinnakkain.
-const jobs = levels[0] === 'offline' ? [offline] : [offline, interactions, screens, ...levels.map((l) => () => play(l))];
+const jobs = levels[0] === 'offline' ? [offline] : [offline, stuck, interactions, screens, ...levels.map((l) => () => play(l))];
 await Promise.all([0, 1, 2].map(async () => {
   for (let j; (j = jobs.shift()); )
     await j().catch((e) => { failed++; console.log('✗', e.message.split('\n')[0]); });

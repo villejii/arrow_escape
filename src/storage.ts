@@ -6,14 +6,18 @@ export type ThemeMode = 'auto' | 'light' | 'dark';
 export interface Run {
   id: string;
   gen: number;
-  removed: number[];
-  mistakes: number;
+  /** Siirrot järjestyksessä: nuolten tunnukset. */
+  moves: number[];
+  undos: number;
+  hints: number;
 }
 
 export interface Save {
-  v: 1;
+  v: 2;
   /** Tähdet tasoittain (1–3). */
   stars: Record<string, number>;
+  /** Ennen sääntömuutosta kerätyt tähdet; tasot ovat nyt eri tasoja. */
+  oldStars?: Record<string, number>;
   settings: { sound: boolean; haptics: boolean; theme: ThemeMode };
   daily: DailyStats;
   /** Keskeneräinen lauta, jotta peli jatkuu siitä mihin jäi. */
@@ -24,7 +28,7 @@ export interface Save {
 const KEY = 'nuolipako';
 
 export const fresh = (): Save => ({
-  v: 1,
+  v: 2,
   stars: {},
   settings: { sound: true, haptics: true, theme: 'auto' },
   daily: { last: '', streak: 0, best: 0, total: 0, stars: 0 },
@@ -38,13 +42,16 @@ export function parseSave(raw: string | null): Save {
   try {
     const s = JSON.parse(raw ?? 'null');
     if (!s || typeof s !== 'object') return d;
-    const run = (r: Run | null | undefined): Run | null => (r && r.gen === GEN_VERSION && Array.isArray(r.removed) ? r : null);
+    const run = (r: Run | null | undefined): Run | null => (r && r.gen === GEN_VERSION && Array.isArray(r.moves) ? r : null);
     const stars: Record<string, number> = {};
     for (const [k, v] of Object.entries(s.stars ?? {}))
       if (/^\d+$/.test(k) && typeof v === 'number' && v >= 1 && v <= 3) stars[k] = v;
+    const old = s.v !== 2;
+    const oldStars = old ? (Object.keys(stars).length ? stars : undefined) : s.oldStars;
     return {
-      v: 1,
-      stars,
+      v: 2,
+      stars: old ? {} : stars,
+      ...(oldStars && { oldStars }),
       settings: { ...d.settings, ...s.settings },
       daily: { ...d.daily, ...s.daily },
       run: run(s.run),
@@ -78,7 +85,7 @@ export function currentLevel(s: Save): number {
   return n;
 }
 
-export function starsFor(mistakes: number, arrows: number): number {
-  if (mistakes === 0) return 3;
-  return mistakes <= Math.max(2, Math.floor(arrows / 12)) ? 2 : 1;
+export function starsFor(undos: number, hints: number): number {
+  const help = undos + hints;
+  return help === 0 ? 3 : help <= 3 ? 2 : 1;
 }

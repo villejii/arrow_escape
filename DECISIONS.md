@@ -1,31 +1,41 @@
 # Merkittävimmät valinnat
 
+## Sääntömuutos: nuoli jää siihen, mihin se pysähtyy
+
+Alkuperäisessä säännössä estetty nuoli palasi paikalleen. Poisto vain vapautti ruutuja, joten jokainen vapaa nuoli oli aina oikea siirto: peli oli etsimistä, ei ajattelua (pelaajan palaute tasoilta 1–14). Nyt estetty nuoli liukuu esteeseen ja **jää siihen**. Sama liuku voi vetää hännän pois toisen tieltä tai tukkia reitin, joten järjestyksellä on väliä ja jumiin voi jäädä.
+
+- Vaihtoehto oli rajattu värilokerikko, johon nuolet kerätään. Se olisi tehnyt pelistä värien lajittelua; jäävä liuku pitää pelin nuolissa eikä tarvitse uutta käyttöliittymää.
+- **Jumi ei ole game over.** Peruminen on rajaton, ja vihje näyttää joko seuraavan siirron tai montako siirtoa pitää perua, jotta tie löytyy.
+- **Tähdet** mittaavat omin päin pärjäämistä: 3 = ei perumisia eikä vihjeitä, 2 = enintään kolme, muuten 1. Peräkkäiset perumiset ovat yksi. Alusta aloittaminen nollaa laskurin.
+- **Laudat pienenivät** (isoimmat noin 12×16, 15–25 nuolta). Vaikeus tulee siirroista, ei etsimisestä.
+- **Tasopolku alkoi alusta**, koska tasot ja opetus vaihtuivat. Asetukset ja Päivän pulman putki säilyivät, vanhat tähdet ovat tallessa kentässä `oldStars`.
+
 ## Generaattori
 
-- **Veisto poistojärjestyksessä.** Tehtävänannon käänteisen lisäyksen sijaan lauta veistetään täyteen siinä järjestyksessä, jossa nuolet poistuvat. Uuden nuolen kärjen reitti saa kulkea vain jo varattujen (aiemmin poistuvien) tai tyhjien ruutujen yli, ja runko kasvaa varaamattomiin ruutuihin. Ratkaistavuus ja se, ettei nuoli estä itseään, seuraavat rakenteesta, ja lauta täyttyy lähes 100-prosenttisesti. Käänteinen lisäys jättäisi laudan harvaksi.
-- **Ratkaisija on silti portti.** Jokainen ehdokas ajetaan ratkaisijan läpi; ratkeamaton hylätään.
-- **Useita ehdokkaita, paras valitaan** täyttöasteen, vapaiden nuolten osuuden, ketjun syvyyden ja lyhyiden nuolten määrän perusteella.
-- **Determinismi.** Vain kokonaislukuarvonta ja peruslaskutoimitukset, ei `Math.exp`-tyyppisiä funktioita, joiden viimeiset bitit vaihtelevat selaimittain. Snapshot-testi huomaa, jos tasot muuttuvat. Tarkoituksellinen muutos: kasvata `GEN_VERSION`.
-- **Harvennus** opetustasoilla ja esittelytasoilla on aina turvallista: poisto ei voi tehdä tasosta ratkeamatonta.
+- **Arvo, ratkaise, seulo.** Lauta arvotaan niin, että nuolet saavat osoittaa toisiaan kohti. Hakualgoritmi etsii ratkaisun, ja vain ratkeava lauta kelpaa.
+- **Naksuttelumittari.** Simuloitu pelaaja poistaa aina vapaat nuolet ja liu'uttaa muuten satunnaista. Tason vaikeus on hänen läpäisyosuutensa: alussa noin puolet, tasoilla 100+ noin neljännes. Ilman seulaa valtaosa laudoista ratkeaisi naksuttelemalla.
+- **Alussa vapaana saa olla enintään 40–50 % nuolista**, jotta alku ei ole siivousta.
+- **Kelpaavat yritykset on etsitty valmiiksi** (`npm run levels`, noin 8 min neljällä ytimellä) tiedostoon `attempts.ts`: 1000 tasoa ja 800 päivän pulmaa. Taso syntyy yhä siemenestä, mutta puhelimen ei tarvitse hakea.
+- **Tason 1000 jälkeen** viimeiset 900 tasoa kiertävät peilattuina. Uusia lautoja on siis 1000 ja peilattuina 3700; sen jälkeen ne toistuvat.
+- **Determinismi.** Vain kokonaislukuarvonta ja peruslaskutoimitukset; haku on rajattu tiloina, ei aikana. Muutos generaattoriin: kasvata `GEN_VERSION`, aja `npm run levels` ja päivitä snapshotit.
 
 ## Säännöt
 
 - **Muodon ulkopuoli ja reiät ovat tyhjää**, jonka yli nuoli liukuu. Vasta suorakulmion reuna on ulkona. Näin kaikki, mikä näyttää olevan tiellä, myös on tiellä.
 - **Kääntölaatat ovat vinopeilejä** (`/` ja `\`). Peilireitti on käännettävä, joten se ei voi jäädä silmukkaan toisin kuin "käänny aina oikealle" -laatoilla.
-- **Lukitun nuolen napautus ei ole virhe.** Lukko näkyy jo, joten nuoli vain pudistaa päätään ja avain välähtää.
-- **Tähdet:** 0 virhettä = 3. Kahteen tähteen riittää 2 virhettä tai isolla laudalla yksi virhe 12 nuolta kohti. Vihje ei vähennä tähtiä.
+- **Tukossa olevan tai lukitun nuolen napautus ei muuta mitään** eikä vaikuta tähtiin.
+- **Nuoli voi jäädä aukon tai kääntölaatan päälle.** Rata on kiinteä, joten nuolen koko tila on yksi luku ja peruminen on tarkka.
 
 ## Tasopolku
 
-- **Taso 10 on 14×20 ja taso 20 on 17×25**, vasta 30 eteenpäin ollaan kuvakaappauksen mittaluokassa (20×30 → 24×36). Muuten opetusjakso päättyisi seinään.
-- **Laudan koko kasvaa vain rajaan asti:** tavallinen lauta noin 17 saraketta, iso 24×36. Sitä isompia ruutuja ei osu sormella. Muut parametrit kasvavat noin tasolle 340, minkä jälkeen uutuus tulee siemenestä.
+- **Opetus:** taso 1 ulos liukuminen, 2 jäävä liuku, 3 ensimmäinen lauta, jolla voi jäädä jumiin, 5 reitin esikatselu.
 - **Päivän pulmassa on vain muotoja ja seiniä**, jotta se on kaikille sama eikä vaadi vielä esittelemättömiä elementtejä.
 - **Putki näkyy vain ollessaan elossa.** Katkennutta ei mainita.
 
 ## Tuntuma
 
-- **Napautus toimii sormen noustessa**, joten väärän nuolen voi perua raahaamalla pois. 12 pikselin liike tai toinen sormi tekee eleestä raahauksen.
-- **Lähes tasatilanteessa vapaa nuoli voittaa** valinnassa (0,15 ruutua). Tähden menetys sormen paksuuden takia ei ole reilua.
+- **Napautus toimii sormen noustessa.** Painettuna nuoli näyttää, mihin se liukuisi, ja raahaamalla pois siirto peruuntuu. 12 pikselin liike tai toinen sormi tekee eleestä raahauksen.
+- **Lähes tasatilanteessa liikkuva nuoli voittaa** valinnassa (0,15 ruutua).
 - **Zoomauspainike nipistyksen rinnalla**, koska nipistys vaatii kaksi kättä.
 - **Neljä sävyä nuolille**, vierekkäiset mieluiten eri sävyä. Lukittu nuoli on ontto ja merkeissä on symbolit, joten mikään ei ole pelkän värin varassa.
 - **Ketjun sävel jää kolmannen oktaavin kohdalla keinumaan**, muuten sadan nuolen lauta päättyisi vinkunaan.

@@ -1,6 +1,6 @@
 # Nuolipako
 
-Rauhallinen nuolisokkelo puhelimelle. Napauta nuolta, ja se liukuu ulos laudalta, jos reitti on vapaa. Ei ajastinta, elämiä, mainoksia eikä ostoja.
+Rauhallinen nuolisokkelo puhelimelle. Napauta nuolta, ja se liukuu ulos laudalta. Jos tiellä on toinen nuoli, se jää siihen, joten järjestyksellä on väliä. Siirrot voi aina perua. Ei ajastinta, elämiä, mainoksia eikä ostoja.
 
 **Pelaa: https://villejii.github.io/arrow_escape/**
 
@@ -25,6 +25,7 @@ Peli aukeaa osoitteeseen http://localhost:5173/arrow_escape/.
 | `npm test` | Yksikkötestit; tasot 1–300 ratkaistaan ja tarkistetaan |
 | `npm run build` | Tyyppitarkistus ja tuotantobuildi kansioon `dist/` |
 | `npm run e2e` | Pelaa buildiä oikeilla kosketuksilla 390×844-näkymässä, kuvat `.shots/` (vaatii Playwrightin) |
+| `npm run levels` | Etsii tasot uudelleen, kun generaattori muuttuu (noin 8 min) |
 | `npm run icons` | Piirtää sovelluskuvakkeet uudelleen (vaatii Playwrightin) |
 | `npm run deploy` | Buildaa ja pushaa tuotoksen haaraan `gh-pages` |
 

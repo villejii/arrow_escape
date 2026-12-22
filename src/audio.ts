@@ -96,6 +96,25 @@ export class Sound {
     this.tone(hz * 2, 0, 0.22, 0.07, 'triangle');
     this.hiss(0.02, 0.34, 0.07, 700, 2600);
   }
+  /** Nuoli liukuu ja jää: pehmeä suhahdus, sointi tulee pysähtymisestä. */
+  glide(): void {
+    if (this.ready) this.hiss(0, 0.2, 0.06, 500, 1400);
+  }
+  settle(): void {
+    if (!this.ready) return;
+    this.tone(196, 0, 0.16, 0.4, 'sine', 130);
+    this.tone(392, 0, 0.1, 0.08, 'triangle');
+  }
+  undo(): void {
+    if (!this.ready) return;
+    this.tone(392, 0, 0.1, 0.14, 'triangle', 294);
+    this.hiss(0, 0.18, 0.05, 1600, 600);
+  }
+  stuck(): void {
+    if (!this.ready) return;
+    this.tone(294, 0.25, 0.3, 0.16, 'triangle');
+    this.tone(220, 0.42, 0.45, 0.16, 'triangle');
+  }
   thud(): void {
     if (!this.ready) return;
     this.tone(150, 0, 0.2, 0.6, 'sine', 62);
