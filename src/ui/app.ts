@@ -1,4 +1,7 @@
-import { GEN_VERSION, makeLevel } from '../core/levels';
+import { completeDaily, dayKey, liveStreak } from '../daily';
+import { gapCrossers, mirrorUsers } from '../core/generator';
+import { GEN_VERSION, INTRO, isBig, makeDaily, makeLevel } from '../core/levels';
+import { hashSeed } from '../core/rng';
 import type { Level } from '../core/types';
 import { Sound } from '../audio';
 import { GameView } from '../game/view';
@@ -15,6 +18,8 @@ export class App {
   private save = load();
   private screen: Screen = 'home';
   private level = 1;
+  /** Päivän pulman päivä, tai null, kun pelataan tasopolkua. */
+  private day: string | null = null;
   private data!: Level;
   private removed: number[] = [];
   private mistakes = 0;
@@ -70,6 +75,7 @@ export class App {
   // --- Teema ---
 
   private world(): number {
+    if (this.screen === 'game' && this.day) return hashSeed(this.day) % 6;
     const n = this.screen === 'game' ? this.level : currentLevel(this.save);
     return Math.floor((n - 1) / 10);
   }
@@ -119,6 +125,7 @@ export class App {
       el('main', { class: 'home' },
         el('div', { class: 'hero' }, logo, el('h1', {}, t.title), el('p', {}, total ? '' : t.tagline, total ? star(true) : null, total ? t.starsTotal(total) : null)),
         el('nav', {},
+          this.dailyCard(),
           el('button', { class: 'primary', onclick: () => this.play(n) }, t.play(n)),
           el('div', { class: 'row' },
             el('button', { class: 'card', onclick: () => this.openLevels() }, icon('grid'), t.levels),
@@ -127,6 +134,18 @@ export class App {
         ),
       ),
     ];
+  }
+
+  private dailyCard(): Node {
+    const d = this.save.daily;
+    const today = dayKey();
+    const done = d.last === today;
+    const streak = liveStreak(d, today);
+    const sub = [done ? t.dailyDone : t.dailyNew, streak > 1 && t.streak(streak)].filter(Boolean).join(' · ');
+    return el('button', { class: 'daily', onclick: () => this.playDaily() },
+      icon('sun'),
+      el('span', { class: 'grow' }, el('b', {}, t.daily), el('small', {}, sub)),
+      done && el('span', { class: 'stars' }, ...[1, 2, 3].map((k) => star(k <= d.stars))));
   }
 
   private topbar(title: string, back: () => void, ...right: Node[]): HTMLElement {
@@ -144,7 +163,7 @@ export class App {
     const grid = el('div', { class: 'grid' });
     for (let n = first; n < first + PAGE; n++) {
       const s = this.save.stars[n] ?? 0;
-      const cls = ['tile', n === cur && 'current', n > cur && 'shut', n % 10 === 0 && 'big'].filter(Boolean).join(' ');
+      const cls = ['tile', n === cur && 'current', n > cur && 'shut', isBig(n) && 'big'].filter(Boolean).join(' ');
       grid.append(
         el('button', { class: cls, disabled: n > cur, 'aria-label': `${t.level(n)}, ${t.starsLabel(s)}`, onclick: () => this.play(n) },
           el('b', {}, String(n)),
@@ -214,11 +233,11 @@ export class App {
 
   // --- Peli ---
 
-  private get(n: number): Level {
-    const id = String(n);
+  private get(what: number | string): Level {
+    const id = String(what);
     let l = this.cache.get(id);
     if (!l) {
-      l = makeLevel(n);
+      l = typeof what === 'number' ? makeLevel(what) : makeDaily(what);
       if (this.cache.size > 6) this.cache.clear();
       this.cache.set(id, l);
     }
@@ -227,22 +246,51 @@ export class App {
 
   play(n: number): void {
     this.level = n;
-    this.data = this.get(n);
-    const run = this.save.run;
-    const resume = run?.id === String(n) && run.removed.length < this.data.arrows.length;
+    this.day = null;
+    this.begin(n);
+    // Seuraava taso valmiiksi, jotta vaihto on välitön.
+    setTimeout(() => this.get(n + 1), 600);
+  }
+
+  private playDaily(day = dayKey()): void {
+    this.day = day;
+    this.begin(day);
+  }
+
+  private begin(what: number | string): void {
+    this.data = this.get(what);
+    const run = this.day ? this.save.dailyRun : this.save.run;
+    const resume = run?.id === String(what) && run.removed.length < this.data.arrows.length;
     this.removed = resume ? [...run.removed] : [];
     this.mistakes = resume ? run.mistakes : 0;
     this.chain = 0;
     this.show('game');
     this.view.load(this.data, this.removed);
     this.updateLeft();
-    this.touchIdle();
-    // Seuraava taso valmiiksi, jotta vaihto on välitön.
-    setTimeout(() => this.get(n + 1), 600);
+    this.introduce();
+  }
+
+  private setRun(on: boolean): void {
+    const run = on ? { id: this.day ?? String(this.level), gen: GEN_VERSION, removed: this.removed, mistakes: this.mistakes } : null;
+    if (this.day) this.save.dailyRun = run;
+    else this.save.run = run;
+    store(this.save);
+  }
+
+  /** Uuden elementin esittely: yksi lause ja sormi oikean nuolen päällä. */
+  private introduce(): void {
+    const what = this.day || this.removed.length ? undefined : INTRO[this.level];
+    if (!what) return this.touchIdle();
+    this.ui.append(el('p', { class: 'toast', role: 'status' }, t.intro[what]));
+    // Uuden elementin toiminnassa näyttävät nuolet, jos sellaisia on.
+    const l = this.data;
+    const demo =
+      what === 'mirror' ? mirrorUsers(l) : what === 'shape' ? gapCrossers(l) : what === 'lock' ? l.arrows.filter((a) => a.key !== undefined).map((a) => a.id) : null;
+    if (demo) this.idle = window.setTimeout(() => this.view.hint(demo, true), 100);
   }
 
   private game(): Node[] {
-    this.titleEl.textContent = t.level(this.level);
+    this.titleEl.textContent = this.day ? t.daily : t.level(this.level);
     this.zoomBtn = this.iconButton('zoomIn', t.zoomIn, () => this.view.toggleZoom(), 'tool');
     return [
       el('header', { class: 'bar over' }, this.iconButton('back', t.back, () => this.show('home')), el('div', { class: 'status' }, this.titleEl, this.leftEl), this.iconButton('restart', t.restart, () => this.restart())),
@@ -261,19 +309,14 @@ export class App {
   }
 
   private restart(): void {
-    this.save.run = null;
-    store(this.save);
-    this.play(this.level);
+    this.setRun(false);
+    if (this.day) this.playDaily(this.day);
+    else this.play(this.level);
   }
 
   private updateLeft(): void {
     const n = this.view.board.remaining;
     this.leftEl.textContent = n ? t.left(n) : '\u00a0';
-  }
-
-  private persist(): void {
-    this.save.run = { id: String(this.level), gen: GEN_VERSION, removed: this.removed, mistakes: this.mistakes };
-    store(this.save);
   }
 
   private onRemove(id: number, left: number): void {
@@ -284,28 +327,28 @@ export class App {
     if (key !== undefined && this.data.arrows.some((a) => a.lock === key)) this.sound.unlockChime();
     this.updateLeft();
     this.touchIdle();
-    if (left > 0) this.persist();
-    else {
+    if (this.removed.length >= 3) this.ui.querySelector('.toast')?.remove();
+    if (left === 0) {
       // Tulos talteen heti, ei vasta animaation jälkeen.
       const s = starsFor(this.mistakes, this.data.arrows.length);
-      this.save.stars[this.level] = Math.max(this.save.stars[this.level] ?? 0, s);
-      this.save.run = null;
-      store(this.save);
+      if (this.day) this.save.daily = completeDaily(this.save.daily, this.day, s);
+      else this.save.stars[this.level] = Math.max(this.save.stars[this.level] ?? 0, s);
     }
+    this.setRun(left > 0);
   }
 
   private onBlocked(): void {
     this.mistakes++;
     this.chain = 0;
     this.touchIdle();
-    this.persist();
+    this.setRun(true);
   }
 
   /** Alkutasoilla sormi näyttää mallia: heti tasolla 1, muuten vasta, jos
    *  pelaaja epäröi. */
   private touchIdle(): void {
     clearTimeout(this.idle);
-    if (this.level > 5 || this.screen !== 'game') return;
+    if (this.day || this.level > 5 || this.screen !== 'game') return;
     const first = this.level === 1 && this.removed.length < 2;
     this.idle = window.setTimeout(() => this.view.board.remaining && this.view.hint(undefined, true), first ? 100 : 5000);
   }
@@ -318,14 +361,17 @@ export class App {
     this.buzz([10, 60, 10, 60, 25]);
     const pool = s === 3 ? t.winPerfect : t.winGood;
     const stars = el('div', { class: 'result', role: 'img', 'aria-label': t.starsLabel(s) }, ...[1, 2, 3].map((k) => star(k <= s)));
+    const day = this.day;
+    const cur = currentLevel(this.save);
+    const streak = this.save.daily.streak;
     const sheet = el('section', { class: 'sheet' },
       stars,
-      el('h2', {}, pool[this.level % pool.length]),
-      el('p', {}, t.mistakes(this.mistakes)),
-      el('button', { class: 'primary', onclick: () => this.play(this.level + 1) }, t.next),
+      el('h2', {}, pool[(day ? hashSeed(day) : this.level) % pool.length]),
+      el('p', {}, day ? `${streak > 1 ? t.streak(streak) : t.dailyTotal(this.save.daily.total)} · ${t.dailyTomorrow}` : t.mistakes(this.mistakes)),
+      el('button', { class: 'primary', onclick: () => this.play(day ? cur : this.level + 1) }, day ? t.play(cur) : t.next),
       el('div', { class: 'row' },
-        el('button', { class: 'plain', onclick: () => this.play(this.level) }, t.again),
-        el('button', { class: 'plain', onclick: () => this.openLevels(this.level) }, t.levels)));
+        el('button', { class: 'plain', onclick: () => this.restart() }, t.again),
+        el('button', { class: 'plain', onclick: () => (day ? this.show('home') : this.openLevels(this.level)) }, day ? t.done : t.levels)));
     this.ui.append(sheet);
   }
 }

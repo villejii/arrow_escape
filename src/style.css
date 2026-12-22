@@ -99,3 +99,13 @@ footer.over { bottom: 0; }
 /* Zoomattuna lauta kulkee palkkien alta: painikkeet ja teksti irti taustasta. */
 .status { padding: 5px 18px; border-radius: 24px; }
 .zoomed :is(.status, .tool, button.round) { background: var(--bg); box-shadow: 0 2px 14px rgb(0 0 0 / .2); }
+
+.daily { display: flex; align-items: center; gap: 14px; min-height: 72px; padding: 0 20px; border-radius: 24px; background: var(--panel); text-align: left; }
+.daily .icon { color: var(--star); }
+.daily .grow { flex: 1; }
+.daily b, .daily small { display: block; }
+.daily small { font-size: 15px; color: var(--soft); }
+.daily .stars { display: flex; font-size: 18px; }
+
+.toast { position: absolute; left: 50%; bottom: calc(var(--bottom) + 96px); transform: translateX(-50%); width: max-content; max-width: calc(100% - 32px); padding: 11px 20px; border-radius: 22px; background: var(--text); color: var(--bg); font-weight: 600; font-size: 16px; text-align: center; animation: fade .4s .4s both; }
+@keyframes fade { from { opacity: 0; } }

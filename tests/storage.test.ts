@@ -4,7 +4,7 @@ import { currentLevel, fresh, parseSave, starsFor } from '../src/storage';
 
 describe('tallennus', () => {
   it('kestää puuttuvan ja rikkinäisen datan', () => {
-    for (const raw of [null, '', '{', '7', '[]', '{"stars":null,"run":5}']) expect(parseSave(raw)).toEqual(fresh());
+    for (const raw of [null, '', '{', '7', '[]', '{"stars":null,"run":5,"dailyRun":{}}']) expect(parseSave(raw)).toEqual(fresh());
     expect(parseSave('{"stars":{"1":3,"x":2,"2":9}}').stars).toEqual({ '1': 3 });
   });
 

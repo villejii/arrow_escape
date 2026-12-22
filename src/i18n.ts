@@ -39,7 +39,6 @@ const fi = {
   streak: (n: number) => (n === 1 ? '1 päivä' : `${n} päivän putki`),
   dailyTotal: (n: number) => (n === 1 ? '1 pulma ratkaistu' : `${n} pulmaa ratkaistu`),
   dailyTomorrow: 'Huomenna uusi pulma',
-  months: ['tammikuuta', 'helmikuuta', 'maaliskuuta', 'huhtikuuta', 'toukokuuta', 'kesäkuuta', 'heinäkuuta', 'elokuuta', 'syyskuuta', 'lokakuuta', 'marraskuuta', 'joulukuuta'],
   /** Lyhyt esittely, kun uusi elementti tulee vastaan ensi kerran. */
   intro: {
     shape: 'Nuolet liukuvat aukkojen yli',

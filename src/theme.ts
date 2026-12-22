@@ -36,8 +36,8 @@ export function palette(world: number, dark: boolean): Palette {
         bg: hsl(h, 24, 10), panel: hsl(h, 22, 14.5), dot: hsl(h, 18, 25),
         text: hsl(h, 25, 92), soft: hsl(h, 14, 66),
         accent: hsl(a, 58, 66), onAccent: hsl(a, 45, 10), warn: hsl(8, 85, 68),
-        wall: hsl(h, 14, 34), wallEdge: hsl(h, 14, 25),
-        mirror: hsl(a, 28, 25), mirrorBar: hsl(a, 60, 70),
+        wall: hsl(h, 12, 45), wallEdge: hsl(h, 14, 30),
+        mirror: hsl(h + 180, 42, 34), mirrorBar: hsl(h + 180, 80, 86),
         tones: [hsl(h, 38, 84), hsl(h + 22, 36, 72), hsl(h - 24, 34, 64), hsl(h + 6, 22, 58)],
         locks: ['hsl(40 90% 60%)', 'hsl(325 75% 70%)', 'hsl(165 60% 52%)'],
       }
@@ -47,7 +47,7 @@ export function palette(world: number, dark: boolean): Palette {
         text: hsl(h, 32, 20), soft: hsl(h, 16, 42),
         accent: hsl(a, 52, 38), onAccent: '#fff', warn: hsl(8, 78, 56),
         wall: hsl(h, 14, 70), wallEdge: hsl(h, 14, 60),
-        mirror: hsl(a, 45, 86), mirrorBar: hsl(a, 55, 42),
+        mirror: hsl(h + 180, 62, 82), mirrorBar: hsl(h + 180, 60, 36),
         tones: [hsl(h, 38, 23), hsl(h + 22, 34, 36), hsl(h - 24, 36, 40), hsl(h + 6, 22, 47)],
         locks: ['hsl(35 92% 45%)', 'hsl(325 65% 50%)', 'hsl(168 75% 32%)'],
       };

@@ -661,7 +661,7 @@ export class GameView {
         ctx.arc(x, y, 0.47, 0, 7);
         ctx.fill();
         ctx.strokeStyle = pal.mirrorBar;
-        ctx.lineWidth = 0.17;
+        ctx.lineWidth = 0.19;
         ctx.beginPath();
         ctx.moveTo(x - 0.25, y - 0.25 * k);
         ctx.lineTo(x + 0.25, y + 0.25 * k);
@@ -806,8 +806,15 @@ export class GameView {
 
   private paintFinger(now: number) {
     const { ctx, pal } = this;
-    const p = this.paths[this.hintId].at(this.paths[this.hintId].length * 0.6);
-    const s = this.toScreen(p.x, p.y);
+    // Kohta nuolelta, jossa käsi mahtuu ruudulle.
+    const path = this.paths[this.hintId];
+    let s = { x: 0, y: 0 };
+    for (const f of [0.6, 0.4, 0.8, 0.2, 0]) {
+      const p = path.at(path.length * f);
+      s = this.toScreen(p.x, p.y);
+      if (s.x < this.vw - 62) break;
+    }
+    const flip = s.x > this.vw - 62 ? -1 : 1;
     const cyc = (now % 1300) / 1300;
     const press = cyc < 0.35 ? easeOut(cyc / 0.35) : cyc < 0.5 ? 1 : 1 - easeOut((cyc - 0.5) / 0.5);
     ctx.save();
@@ -823,6 +830,7 @@ export class GameView {
       ctx.globalAlpha = 1;
     }
     const off = (1 - press) * 14;
+    ctx.scale(flip, 1);
     ctx.translate(off * 0.6, off);
     ctx.rotate(-0.32);
     const hand = new Path2D();

@@ -1,15 +1,24 @@
 import { GEN_VERSION } from './core/levels';
+import type { DailyStats } from './daily';
 
 export type ThemeMode = 'auto' | 'light' | 'dark';
+
+export interface Run {
+  id: string;
+  gen: number;
+  removed: number[];
+  mistakes: number;
+}
 
 export interface Save {
   v: 1;
   /** Tähdet tasoittain (1–3). */
   stars: Record<string, number>;
   settings: { sound: boolean; haptics: boolean; theme: ThemeMode };
-  daily: { last: string; streak: number; best: number; total: number; stars: number };
+  daily: DailyStats;
   /** Keskeneräinen lauta, jotta peli jatkuu siitä mihin jäi. */
-  run: { id: string; gen: number; removed: number[]; mistakes: number } | null;
+  run: Run | null;
+  dailyRun: Run | null;
 }
 
 const KEY = 'nuolipako';
@@ -20,6 +29,7 @@ export const fresh = (): Save => ({
   settings: { sound: true, haptics: true, theme: 'auto' },
   daily: { last: '', streak: 0, best: 0, total: 0, stars: 0 },
   run: null,
+  dailyRun: null,
 });
 
 /** Lukee tallennuksen; puuttuvat tai rikkinäiset osat korvataan oletuksilla. */
@@ -28,7 +38,7 @@ export function parseSave(raw: string | null): Save {
   try {
     const s = JSON.parse(raw ?? 'null');
     if (!s || typeof s !== 'object') return d;
-    const run = s.run;
+    const run = (r: Run | null | undefined): Run | null => (r && r.gen === GEN_VERSION && Array.isArray(r.removed) ? r : null);
     const stars: Record<string, number> = {};
     for (const [k, v] of Object.entries(s.stars ?? {}))
       if (/^\d+$/.test(k) && typeof v === 'number' && v >= 1 && v <= 3) stars[k] = v;
@@ -37,7 +47,8 @@ export function parseSave(raw: string | null): Save {
       stars,
       settings: { ...d.settings, ...s.settings },
       daily: { ...d.daily, ...s.daily },
-      run: run && run.gen === GEN_VERSION && Array.isArray(run.removed) ? run : null,
+      run: run(s.run),
+      dailyRun: run(s.dailyRun),
     };
   } catch {
     return d;

@@ -22,6 +22,10 @@ export interface GenParams {
   /** Lukkovärien määrä ja lukittuja nuolia väriä kohti. */
   locks?: number;
   lockedPerKey?: number;
+  /** Kuinka syvältä avaimet valitaan: 0 = heti vapaista, 1 = viimeisistä. */
+  keyDepth?: number;
+  /** Esittelytasot: näistä nuolista yhden reitti raivataan alussa vapaaksi. */
+  showcase?: (level: Level) => number[];
   /** Montako vaihtoehtoa generoidaan; paras valitaan. */
   tries: number;
 }
@@ -195,7 +199,7 @@ function thin(level: Level, open: number, p: GenParams): Level {
 
 /** Lisää lukot ja avaimet. Jokainen pari tarkistetaan ratkaisijalla, joten
  *  lukko ei koskaan synnytä sykliä (avain ei voi olla oman lukkonsa takana). */
-function addLocks(rng: Rng, level: Level, colors: number, perKey: number): void {
+function addLocks(rng: Rng, level: Level, colors: number, perKey: number, keyDepth: number): void {
   const used = new Set<number>();
   for (let color = 0; color < colors; color++) {
     const waves = solve(level).waves;
@@ -203,9 +207,11 @@ function addLocks(rng: Rng, level: Level, colors: number, perKey: number): void 
     waves.forEach((ids, k) => ids.forEach((id) => (waveOf[id] = k)));
     const candidates = level.arrows.filter((a) => !used.has(a.id));
     if (candidates.length < 2) return;
-    // Avain keskisyvältä: lukko tuntuu, muttei jää viimeiseksi.
-    const mid = waves.length * 0.45;
-    const keyW = candidates.map((a) => 1 / (1 + Math.abs(waveOf[a.id] - mid)) ** 2);
+    const mid = waves.length * keyDepth;
+    const keyW = candidates.map((a) => {
+      const off = 1 + Math.abs(waveOf[a.id] - mid);
+      return 1 / (off * off * off);
+    });
     const key = candidates[rng.weighted(keyW)];
     key.key = color;
     used.add(key.id);
@@ -269,8 +275,42 @@ function score(level: Level, open: number, p: GenParams): number {
     const users = mirrorUsers(level).length;
     v += users === 0 ? -5 : Math.min(users / p.mirrors, 1.5);
   }
+  if (p.showcase && p.showcase(level).length === 0) v -= 10;
   if (p.locks) v += level.arrows.filter((a) => a.lock !== undefined).length === 0 ? -5 : 0;
   return v;
+}
+
+/** Nuolet, jotka liukuvat laudan aukon yli takaisin laudalle. */
+export function gapCrossers(level: Level): number[] {
+  return level.arrows
+    .filter((a) => {
+      let gap = false;
+      let back = false;
+      walk(level.w, level.h, level.cells, a.cells[a.cells.length - 1], a.dir, (c) => {
+        if (level.cells[c] === Cell.Void) gap = true;
+        else if (gap) back = true;
+        return true;
+      });
+      return back;
+    })
+    .map((a) => a.id);
+}
+
+/** Täydellä laudalla mikään nuoli ei voi alussa kulkea laatan tai aukon läpi.
+ *  Poistetaan yhden sellaisen nuolen esteet, jotta uutuuden näkee heti. */
+function clearShowcase(level: Level, ids: number[]): Level {
+  let best: Set<number> | null = null;
+  for (const id of ids) {
+    const a = level.arrows[id];
+    const inWay = new Set<number>();
+    walk(level.w, level.h, level.cells, a.cells[a.cells.length - 1], a.dir, (c) => {
+      const o = level.arrows.find((q) => q.cells.includes(c));
+      if (o) inWay.add(o.id);
+      return true;
+    });
+    if (!best || inWay.size < best.size) best = inWay;
+  }
+  return best ? { ...level, arrows: renumber(level.arrows.filter((a) => !best.has(a.id))) } : level;
 }
 
 /** Generoi tason. Jokainen ehdokas ajetaan ratkaisijan läpi ennen hyväksymistä. */
@@ -285,7 +325,8 @@ export function generate(seed: number, p: GenParams): Level {
     let level: Level = { w: p.w, h: p.h, cells, arrows: carve(rng, p.w, p.h, cells, p) };
     if (level.arrows.length === 0) continue;
     if (p.minFill < 1) level = thin(level, open, p);
-    if (p.locks) addLocks(rng, level, p.locks, p.lockedPerKey ?? 1);
+    if (p.showcase) level = clearShowcase(level, p.showcase(level));
+    if (p.locks) addLocks(rng, level, p.locks, p.lockedPerKey ?? 1, p.keyDepth ?? 0.45);
     const v = score(level, open, p);
     if (v > bestScore) {
       best = level;

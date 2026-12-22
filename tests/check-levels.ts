@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { solve, validate } from '../src/core/board';
-import { makeLevel } from '../src/core/levels';
+import { INTRO, makeLevel } from '../src/core/levels';
 import { hashSeed } from '../src/core/rng';
 import { Cell } from '../src/core/types';
 
@@ -31,7 +31,7 @@ describe(`tasot ${from}–${to}`, () => {
     levels.forEach((l, i) => {
       if (from + i <= 10) return;
       const filled = l.arrows.reduce((k, a) => k + a.cells.length, 0);
-      expect(filled / l.cells.filter((c) => c === Cell.Open).length, `taso ${from + i}`).toBeGreaterThan(0.93);
+      expect(filled / l.cells.filter((c) => c === Cell.Open).length, `taso ${from + i}`).toBeGreaterThan(INTRO[from + i] ? 0.8 : 0.93);
     });
   });
 });
