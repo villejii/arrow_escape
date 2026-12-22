@@ -1,6 +1,6 @@
 /** Kaikki käyttöliittymän tekstit. Käännös = uusi olio samalla tyypillä. */
 const fi = {
-  title: 'Nuolipako',
+  title: 'Arrow Escape',
   tagline: 'Päästä nuolet vapaaksi',
   play: (n: number) => (n === 1 ? 'Pelaa' : `Jatka tasolta ${n}`),
   levels: 'Tasot',

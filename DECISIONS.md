@@ -47,3 +47,4 @@ Alkuperäisessä säännössä estetty nuoli palasi paikalleen. Poisto vain vapa
 - **Välimuisti ensin:** peli aukeaa heti, ja uusi versio on käytössä seuraavalla avauksella.
 - **Canvas laudalle, HTML valikoille.** Lauta piirretään vain, kun jokin liikkuu, mikä säästää akkua.
 - **Pages julkaistaan haarasta `gh-pages`** skriptillä, ei Actionsilla.
+- **Nimi on Arrow Escape** (aiemmin Nuolipako). Tallennusavain, tasojen siemenet ja välimuistin etuliite ovat yhä `nuolipako`, jotta eteneminen ja tasot säilyvät.

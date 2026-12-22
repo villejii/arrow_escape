@@ -1,4 +1,4 @@
-# Nuolipako
+# Arrow Escape
 
 Rauhallinen nuolisokkelo puhelimelle. Napauta nuolta, ja se liukuu ulos laudalta. Jos tiellä on toinen nuoli, se jää siihen, joten järjestyksellä on väliä. Siirrot voi aina perua. Kello laskee vain ylöspäin ja sen voi piilottaa. Ei elämiä, mainoksia eikä ostoja.
 
