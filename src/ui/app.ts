@@ -6,7 +6,7 @@ import type { Level } from '../core/types';
 import { Sound } from '../audio';
 import { GameView } from '../game/view';
 import { t } from '../i18n';
-import { currentLevel, fresh, load, starsFor, store, type ThemeMode } from '../storage';
+import { clock, currentLevel, fresh, load, starsFor, store, type ThemeMode } from '../storage';
 import { palette, type Palette } from '../theme';
 import { el, icon, star } from './dom';
 
@@ -41,6 +41,12 @@ export class App {
   private ui = el('div', { class: 'ui' });
   private titleEl = el('b');
   private leftEl = el('span');
+  private clockEl = el('span', { class: 'clock' });
+  /** Kertynyt aika (ms) ja käynnissä olevan jakson alku; null = pysäytetty. */
+  private time = 0;
+  private since: number | null = null;
+  /** False, jos lauta on aloitettu ennen kellon tuloa: ei ennätyksiä. */
+  private timed = true;
   private undoBtn!: HTMLButtonElement;
   private zoomBtn!: HTMLButtonElement;
   readonly view: GameView;
@@ -77,7 +83,37 @@ export class App {
     for (const ev of ['pointerdown', 'pointerup', 'touchend']) document.addEventListener(ev, () => this.sound.unlock(), true);
     this.ui.addEventListener('click', (e) => (e.target as Element).closest('button') && this.sound.tick());
     this.dark.addEventListener('change', () => this.applyTheme());
+    setInterval(() => this.since !== null && this.showClock(), 250);
+    // Kello seisoo, kun peli on taustalla, ja aika jää talteen.
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.pauseClock();
+      else if (this.screen === 'game' && this.view.board.remaining > 0) this.startClock();
+    });
     this.show('home');
+  }
+
+  // --- Kello ---
+
+  private elapsed(): number {
+    return this.time + (this.since === null ? 0 : performance.now() - this.since);
+  }
+
+  private startClock(): void {
+    this.since ??= performance.now();
+    this.showClock();
+  }
+
+  private pauseClock(): void {
+    if (this.since === null) return;
+    this.time = this.elapsed();
+    this.since = null;
+    if (this.history.length && this.view.board.remaining > 0) this.setRun(true);
+  }
+
+  private showClock(): void {
+    this.clockEl.hidden = !this.save.settings.timer;
+    const s = clock(Math.floor(this.elapsed() / 1000));
+    if (this.clockEl.textContent !== s) this.clockEl.textContent = s;
   }
 
   // --- Teema ---
@@ -111,6 +147,7 @@ export class App {
   // --- Näkymät ---
 
   private show(s: Screen): void {
+    if (this.screen === 'game') this.pauseClock();
     this.screen = s;
     clearTimeout(this.idle);
     this.canvas.style.visibility = s === 'game' ? 'visible' : 'hidden';
@@ -196,7 +233,7 @@ export class App {
 
   private settings(): Node[] {
     const s = this.save.settings;
-    const toggle = (label: string, key: 'sound' | 'haptics') => {
+    const toggle = (label: string, key: 'sound' | 'haptics' | 'timer') => {
       const b = el('button', { class: 'switch', role: 'switch', 'aria-checked': String(s[key]) }, label, el('i'));
       b.addEventListener('click', () => {
         s[key] = !s[key];
@@ -233,6 +270,7 @@ export class App {
       this.topbar(t.settings, () => this.show('home')),
       el('main', { class: 'settings' },
         toggle(t.sound, 'sound'),
+        toggle(t.timer, 'timer'),
         'vibrate' in navigator ? toggle(t.haptics, 'haptics') : null,
         el('div', { class: 'field' }, el('span', {}, t.theme), seg),
         zone),
@@ -271,6 +309,9 @@ export class App {
     this.history = [];
     this.undos = this.hints = this.chain = 0;
     this.undoing = false;
+    this.time = 0;
+    this.since = null;
+    this.timed = true;
     let moves: number[] = [];
     if (run?.id === String(what)) {
       // Toistetaan tallennetut siirrot, jotta myös peruminen toimii jatkettaessa.
@@ -281,16 +322,19 @@ export class App {
         moves = run.moves;
         this.undos = run.undos;
         this.hints = run.hints;
+        this.time = run.time ?? 0;
+        this.timed = run.time !== undefined;
       }
     }
     this.show('game');
     this.view.load(this.data, moves);
+    this.startClock();
     this.refresh();
     this.introduce();
   }
 
   private setRun(on: boolean): void {
-    const run = on ? { id: this.day ?? String(this.level), gen: GEN_VERSION, moves: this.history.map((m) => m.id), undos: this.undos, hints: this.hints } : null;
+    const run = on ? { id: this.day ?? String(this.level), gen: GEN_VERSION, moves: this.history.map((m) => m.id), undos: this.undos, hints: this.hints, ...(this.timed && { time: Math.round(this.elapsed()) }) } : null;
     if (this.day) this.save.dailyRun = run;
     else this.save.run = run;
     store(this.save);
@@ -316,7 +360,7 @@ export class App {
     this.undoBtn = el('button', { class: 'tool wide undo', onclick: () => this.undo() }, icon('undo'), t.undo);
     this.zoomBtn = this.iconButton('zoomIn', t.zoomIn, () => this.view.toggleZoom(), 'tool');
     return [
-      el('header', { class: 'bar over' }, this.iconButton('back', t.back, () => this.show('home')), el('div', { class: 'status' }, this.titleEl, this.leftEl), this.iconButton('restart', t.restart, () => this.restart())),
+      el('header', { class: 'bar over' }, this.iconButton('back', t.back, () => this.show('home')), el('div', { class: 'status' }, this.titleEl, el('div', { class: 'line' }, this.clockEl, this.leftEl)), this.iconButton('restart', t.restart, () => this.restart())),
       el('footer', { class: 'bar over tools' },
         this.undoBtn,
         el('button', { class: 'tool wide', onclick: () => this.hint() }, icon('hint'), t.hint),
@@ -363,12 +407,27 @@ export class App {
     this.refresh();
     this.touchIdle();
     if (left === 0) {
+      this.pauseClock();
+      this.recordTime();
       // Tulos talteen heti, ei vasta animaation jälkeen.
       const s = starsFor(this.undos, this.hints);
       if (this.day) this.save.daily = completeDaily(this.save.daily, this.day, s);
       else this.save.stars[this.level] = Math.max(this.save.stars[this.level] ?? 0, s);
     }
     this.setRun(left > 0);
+  }
+
+  private timeText = '';
+
+  /** Kirjaa ajan ja muotoilee sen lopputaulua varten. */
+  private recordTime(): void {
+    const id = this.day ?? String(this.level);
+    const s = Math.floor(this.time / 1000);
+    const old = this.save.best[id];
+    const parts = [t.time(clock(s))];
+    if (this.timed && old !== undefined) parts.push(s < old ? t.record : t.bestTime(clock(old)));
+    if (this.timed && (old === undefined || s < old)) this.save.best[id] = s;
+    this.timeText = this.timed ? parts.join(' · ') : '';
   }
 
   private undo(): void {
@@ -445,6 +504,7 @@ export class App {
       stars,
       el('h2', {}, pool[(day ? hashSeed(day) : this.level) % pool.length]),
       el('p', {}, day ? `${streak > 1 ? t.streak(streak) : t.dailyTotal(this.save.daily.total)} · ${t.dailyTomorrow}` : t.help(this.undos, this.hints)),
+      this.save.settings.timer && this.timeText && el('p', { class: 'time' }, this.timeText),
       el('button', { class: 'primary', onclick: () => this.play(day ? cur : this.level + 1) }, day ? t.play(cur) : t.next),
       el('div', { class: 'row' },
         el('button', { class: 'plain', onclick: () => this.restart() }, t.again),

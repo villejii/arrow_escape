@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { GEN_VERSION } from '../src/core/levels';
-import { currentLevel, fresh, parseSave, starsFor } from '../src/storage';
+import { clock, currentLevel, fresh, parseSave, starsFor } from '../src/storage';
 
 describe('tallennus', () => {
   it('kestää puuttuvan ja rikkinäisen datan', () => {
@@ -25,5 +25,9 @@ describe('tallennus', () => {
     const s = parseSave('{"v":1,"stars":{"1":3,"2":2},"settings":{"sound":false},"daily":{"last":"2026-12-22","streak":1,"best":1,"total":1,"stars":3},"run":{"id":"3","gen":2,"removed":[1],"mistakes":0}}');
     expect(s).toMatchObject({ v: 2, stars: {}, oldStars: { '1': 3, '2': 2 }, run: null, settings: { sound: false }, daily: { streak: 1 } });
     expect(parseSave(JSON.stringify(s))).toEqual(s);
+  });
+
+  it('muotoilee ajan', () => {
+    expect([0, 7, 754, 3723].map(clock)).toEqual(['0:00', '0:07', '12:34', '1:02:03']);
   });
 });

@@ -7,6 +7,7 @@ Alkuperäisessä säännössä estetty nuoli palasi paikalleen. Poisto vain vapa
 - Vaihtoehto oli rajattu värilokerikko, johon nuolet kerätään. Se olisi tehnyt pelistä värien lajittelua; jäävä liuku pitää pelin nuolissa eikä tarvitse uutta käyttöliittymää.
 - **Jumi ei ole game over.** Peruminen on rajaton, ja vihje näyttää joko seuraavan siirron tai montako siirtoa pitää perua, jotta tie löytyy.
 - **Tähdet** mittaavat omin päin pärjäämistä: 3 = ei perumisia eikä vihjeitä, 2 = enintään kolme, muuten 1. Peräkkäiset perumiset ovat yksi. Alusta aloittaminen nollaa laskurin.
+- **Kello laskee ylöspäin eikä vaikuta mihinkään muuhun kuin omaan ennätykseen.** Se seisoo taustalla ja valikoissa, ja sen voi piilottaa asetuksista. Näin ajasta tulee halutessaan haaste, ei paine.
 - **Laudat pienenivät** (isoimmat noin 12×16, 15–25 nuolta). Vaikeus tulee siirroista, ei etsimisestä.
 - **Tasopolku alkoi alusta**, koska tasot ja opetus vaihtuivat. Asetukset ja Päivän pulman putki säilyivät, vanhat tähdet ovat tallessa kentässä `oldStars`.
 

@@ -134,6 +134,51 @@ async function interactions() {
   await page.context().close();
 }
 
+/** Kello: kulkee, seisoo valikossa ja taustalla, ennätys tallentuu. */
+async function timer() {
+  const page = await open(4);
+  const ms = () => page.evaluate(() => app.elapsed());
+  const hide = (h) => page.evaluate((h) => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: h });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, h);
+  const still = async (msg) => {
+    const a = await ms();
+    await page.waitForTimeout(400);
+    if ((await ms()) !== a) throw new Error(`kello käy: ${msg}`);
+    return a;
+  };
+  await page.locator('.primary').tap();
+  await page.waitForTimeout(1300);
+  if ((await page.locator('.clock').textContent()) !== '0:01') throw new Error('kello ei näytä 0:01');
+  await page.locator('header button').last().tap();
+  if ((await ms()) > 700) throw new Error('Alusta ei nollannut kelloa');
+  await page.waitForTimeout(900);
+  await tap(page, (await plan(page))[0]);
+  await hide(true);
+  await still('taustalla');
+  await hide(false);
+  await page.waitForTimeout(200);
+  await page.locator('header button').first().tap();
+  const a = await still('valikossa');
+  await page.reload();
+  await page.locator('.primary').tap();
+  if (Math.abs((await ms()) - a) > 700) throw new Error('aika ei jatkunut latauksen jälkeen');
+  await solveAll(page);
+  await page.locator('.sheet .time').waitFor();
+  await page.evaluate(() => (app.save.best[4] = 999));
+  await page.locator('.sheet .plain').first().tap();
+  if ((await ms()) > 700) throw new Error('uusi yritys ei nollannut kelloa');
+  await solveAll(page);
+  await page.locator('.sheet .time').waitFor();
+  const text = await page.locator('.sheet .time').textContent();
+  if (!text.includes('ennätys')) throw new Error('ennätys puuttuu: ' + text);
+  await page.waitForTimeout(1200);
+  await page.screenshot({ path: '.shots/aika.png' });
+  console.log('✓ kello kulkee, pysähtyy, jatkuu ja kirjaa ennätyksen');
+  await page.context().close();
+}
+
 /** Naksuttelee umpimähkään, kunnes jää jumiin; vihje ja peruminen pelastavat. */
 async function stuck() {
   const page = await open(16);
@@ -214,7 +259,7 @@ async function offline() {
 }
 
 // Kolme työjonoa rinnakkain.
-const jobs = levels[0] === 'offline' ? [offline] : [offline, stuck, interactions, screens, ...levels.map((l) => () => play(l))];
+const jobs = levels[0] === 'offline' ? [offline] : [offline, timer, stuck, interactions, screens, ...levels.map((l) => () => play(l))];
 await Promise.all([0, 1, 2].map(async () => {
   for (let j; (j = jobs.shift()); )
     await j().catch((e) => { failed++; console.log('✗', e.message.split('\n')[0]); });

@@ -114,3 +114,8 @@ footer.over { bottom: 0; }
 .tool.wide:disabled { opacity: .45; }
 .undo.pulse { background: var(--accent) !important; color: var(--on-accent); animation: pulse 1.1s ease-in-out infinite; }
 @keyframes pulse { 50% { transform: scale(1.06); } }
+
+.status .line { display: flex; justify-content: center; gap: 12px; }
+.status .clock { color: var(--text); font-weight: 600; min-width: 2.4em; text-align: right; }
+.sheet p:has(+ .time) { margin-bottom: 0; }
+.sheet .time { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }

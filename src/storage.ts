@@ -10,6 +10,8 @@ export interface Run {
   moves: number[];
   undos: number;
   hints: number;
+  /** Käytetty aika millisekunteina. */
+  time?: number;
 }
 
 export interface Save {
@@ -18,7 +20,9 @@ export interface Save {
   stars: Record<string, number>;
   /** Ennen sääntömuutosta kerätyt tähdet; tasot ovat nyt eri tasoja. */
   oldStars?: Record<string, number>;
-  settings: { sound: boolean; haptics: boolean; theme: ThemeMode };
+  /** Paras aika sekunteina; avain on taso tai Päivän pulman päivä. */
+  best: Record<string, number>;
+  settings: { sound: boolean; timer: boolean; haptics: boolean; theme: ThemeMode };
   daily: DailyStats;
   /** Keskeneräinen lauta, jotta peli jatkuu siitä mihin jäi. */
   run: Run | null;
@@ -30,7 +34,8 @@ const KEY = 'nuolipako';
 export const fresh = (): Save => ({
   v: 2,
   stars: {},
-  settings: { sound: true, haptics: true, theme: 'auto' },
+  best: {},
+  settings: { sound: true, timer: true, haptics: true, theme: 'auto' },
   daily: { last: '', streak: 0, best: 0, total: 0, stars: 0 },
   run: null,
   dailyRun: null,
@@ -52,6 +57,7 @@ export function parseSave(raw: string | null): Save {
       v: 2,
       stars: old ? {} : stars,
       ...(oldStars && { oldStars }),
+      best: old ? {} : { ...s.best },
       settings: { ...d.settings, ...s.settings },
       daily: { ...d.daily, ...s.daily },
       run: run(s.run),
@@ -83,6 +89,13 @@ export function currentLevel(s: Save): number {
   let n = 1;
   while (s.stars[n]) n++;
   return n;
+}
+
+/** Aika muodossa 0:07, 12:34 tai 1:02:03. */
+export function clock(seconds: number): string {
+  const p = (n: number) => String(n).padStart(2, '0');
+  const m = Math.floor(seconds / 60);
+  return m < 60 ? `${m}:${p(seconds % 60)}` : `${Math.floor(m / 60)}:${p(m % 60)}:${p(seconds % 60)}`;
 }
 
 export function starsFor(undos: number, hints: number): number {
