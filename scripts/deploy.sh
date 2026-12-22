@@ -20,6 +20,6 @@ git -C "$tmp" config user.name "$(git config user.name)"
 git -C "$tmp" config user.email "$(git config user.email)"
 git -C "$tmp" add -A
 if git -C "$tmp" diff --cached --quiet; then echo "Ei muutoksia julkaistavaksi."; exit 0; fi
-git -C "$tmp" commit -qm "Julkaisu $rev"
+git -C "$tmp" commit -qm "Julkaisu $rev"${DEPLOY_TRAILER:+ -m "$DEPLOY_TRAILER"}
 git -C "$tmp" push -q origin gh-pages
 echo "Julkaistu: https://villejii.github.io/arrow_escape/"
