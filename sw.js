@@ -1,6 +1,6 @@
 // Pohja: vite.config.ts täyttää version ja tiedostolistan buildissä.
-const CACHE = 'nuolipako-ddce227eeef9';
-const FILES = ["./","assets/index-BrbJ0PzL.js","assets/index-5Ls16V_K.css","apple-touch-icon.png","icon-192.png","icon-512.png","icon-maskable-512.png","manifest.webmanifest"];
+const CACHE = 'nuolipako-e592e8da7c75';
+const FILES = ["./","assets/index-qokzfcQr.js","assets/index-disxC7U4.css","apple-touch-icon.png","icon-192.png","icon-512.png","icon-maskable-512.png","manifest.webmanifest"];
 
 self.addEventListener('install', (e) => {
   // cache: 'reload' ohittaa GitHub Pagesin 10 minuutin selainvälimuistin.
