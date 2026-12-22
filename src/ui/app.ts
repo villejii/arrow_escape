@@ -1,5 +1,6 @@
 import { GEN_VERSION, makeLevel } from '../core/levels';
 import type { Level } from '../core/types';
+import { Sound } from '../audio';
 import { GameView } from '../game/view';
 import { t } from '../i18n';
 import { currentLevel, fresh, load, starsFor, store, type ThemeMode } from '../storage';
@@ -17,6 +18,9 @@ export class App {
   private data!: Level;
   private removed: number[] = [];
   private mistakes = 0;
+  /** Peräkkäiset onnistumiset; virhe nollaa, aika ei. */
+  private chain = 0;
+  readonly sound = new Sound();
   private cache = new Map<string, Level>();
   private idle = 0;
   private page = 0;
@@ -38,7 +42,15 @@ export class App {
       {
         onRemove: (id, left) => this.onRemove(id, left),
         onBlocked: () => this.onBlocked(),
-        onLocked: () => this.touchIdle(),
+        onImpact: () => {
+          this.sound.thud();
+          this.buzz([22, 30, 10]);
+        },
+        onLocked: () => {
+          this.sound.locked();
+          this.buzz(12);
+          this.touchIdle();
+        },
         onCleared: () => this.onCleared(),
         onZoom: (z) => this.setZoomIcon(z),
       },
@@ -47,6 +59,10 @@ export class App {
         return { top: parseFloat(c.paddingTop) + 72, bottom: parseFloat(c.paddingBottom) + 96 };
       },
     );
+    this.sound.enabled = this.save.settings.sound;
+    // Kaappausvaiheessa, jotta ääni on hereillä ennen pelin omaa käsittelijää.
+    for (const ev of ['pointerdown', 'pointerup', 'touchend']) document.addEventListener(ev, () => this.sound.unlock(), true);
+    this.ui.addEventListener('click', (e) => (e.target as Element).closest('button') && this.sound.tick());
     this.dark.addEventListener('change', () => this.applyTheme());
     this.show('home');
   }
@@ -72,6 +88,10 @@ export class App {
     // iOS lukee theme-colorin vain rgb-muodossa luotettavasti.
     const rgb = getComputedStyle(document.body).backgroundColor;
     document.querySelector('meta[name=theme-color]')!.setAttribute('content', rgb);
+  }
+
+  private buzz(p: number | number[]): void {
+    if (this.save.settings.haptics && 'vibrate' in navigator) navigator.vibrate(p);
   }
 
   // --- Näkymät ---
@@ -153,6 +173,9 @@ export class App {
       const b = el('button', { class: 'switch', role: 'switch', 'aria-checked': String(s[key]) }, label, el('i'));
       b.addEventListener('click', () => {
         s[key] = !s[key];
+        this.sound.enabled = s.sound;
+        this.sound.unlock();
+        if (key === 'haptics') this.buzz(15);
         b.setAttribute('aria-checked', String(s[key]));
         store(this.save);
       });
@@ -209,6 +232,7 @@ export class App {
     const resume = run?.id === String(n) && run.removed.length < this.data.arrows.length;
     this.removed = resume ? [...run.removed] : [];
     this.mistakes = resume ? run.mistakes : 0;
+    this.chain = 0;
     this.show('game');
     this.view.load(this.data, this.removed);
     this.updateLeft();
@@ -254,6 +278,10 @@ export class App {
 
   private onRemove(id: number, left: number): void {
     this.removed.push(id);
+    this.sound.slide(this.chain++);
+    this.buzz(8);
+    const key = this.data.arrows[id].key;
+    if (key !== undefined && this.data.arrows.some((a) => a.lock === key)) this.sound.unlockChime();
     this.updateLeft();
     this.touchIdle();
     if (left > 0) this.persist();
@@ -268,6 +296,7 @@ export class App {
 
   private onBlocked(): void {
     this.mistakes++;
+    this.chain = 0;
     this.touchIdle();
     this.persist();
   }
@@ -285,6 +314,8 @@ export class App {
     if (this.screen !== 'game') return;
     clearTimeout(this.idle);
     const s = starsFor(this.mistakes, this.data.arrows.length);
+    this.sound.win(s);
+    this.buzz([10, 60, 10, 60, 25]);
     const pool = s === 3 ? t.winPerfect : t.winGood;
     const stars = el('div', { class: 'result', role: 'img', 'aria-label': t.starsLabel(s) }, ...[1, 2, 3].map((k) => star(k <= s)));
     const sheet = el('section', { class: 'sheet' },
