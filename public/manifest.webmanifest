@@ -1,0 +1,19 @@
+{
+  "name": "Nuolipako",
+  "short_name": "Nuolipako",
+  "description": "Rauhallinen nuolisokkelo. Ei kiirettä, ei mainoksia.",
+  "lang": "fi",
+  "id": "/arrow_escape/",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#eaf0f5",
+  "theme_color": "#eaf0f5",
+  "categories": ["games", "puzzle"],
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

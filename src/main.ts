@@ -9,3 +9,6 @@ const app = new App(document.getElementById('app')!);
 
 // ?debug: testit ohjaavat peliä tämän kautta.
 if (new URLSearchParams(location.search).has('debug')) Object.assign(window, { app });
+
+if (import.meta.env.PROD && 'serviceWorker' in navigator)
+  navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`, { updateViaCache: 'none' }).catch(() => {});

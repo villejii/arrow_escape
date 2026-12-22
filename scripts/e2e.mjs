@@ -24,6 +24,7 @@ async function open(n, scheme = 'light') {
     viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, colorScheme: scheme, serviceWorkers: 'block',
   });
   const page = await ctx.newPage();
+  page.setDefaultTimeout(8000);
   page.on('pageerror', (e) => { failed++; console.log('  VIRHE', e.message); });
   page.on('console', (m) => { if (m.type() === 'error') { failed++; console.log('  VIRHE', m.text()); } });
   await page.addInitScript((s) => { if (!localStorage.nuolipako) localStorage.nuolipako = s; }, JSON.stringify(saveAt(n)));
@@ -149,8 +150,33 @@ async function screens() {
   }
 }
 
+/** Asennettavuus ja offline: lataa kerran, katkaisee verkon, pelaa tason. */
+async function offline() {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(8000);
+  await page.goto(url);
+  const m = await page.evaluate(async () => {
+    const r = await fetch(document.querySelector('link[rel=manifest]').href);
+    const j = await r.json();
+    const icons = await Promise.all(j.icons.map(async (i) => (await fetch(new URL(i.src, r.url))).headers.get('content-type')));
+    await navigator.serviceWorker.ready;
+    return { start: new URL(j.start_url, r.url).pathname, icons, scope: (await navigator.serviceWorker.getRegistration()).scope };
+  });
+  if (m.start !== '/arrow_escape/' || !m.scope.endsWith('/arrow_escape/') || m.icons.some((t) => t !== 'image/png')) throw new Error('manifest: ' + JSON.stringify(m));
+  page.on('requestfailed', (r) => console.log('  epäonnistui', r.url(), r.failure()?.errorText));
+  await page.waitForFunction(() => navigator.serviceWorker.controller);
+  await ctx.setOffline(true);
+  await page.goto(url);
+  await page.locator('.primary').tap();
+  for (let p; (p = await target(page)); ) await page.touchscreen.tap(p.x, p.y);
+  await page.locator('.sheet').waitFor();
+  console.log('✓ manifest, service worker ja peli ilman verkkoa');
+  await ctx.close();
+}
+
 // Kolme työjonoa rinnakkain.
-const jobs = [interactions, screens, ...levels.map((l) => () => play(l))];
+const jobs = levels[0] === 'offline' ? [offline] : [offline, interactions, screens, ...levels.map((l) => () => play(l))];
 await Promise.all([0, 1, 2].map(async () => {
   for (let j; (j = jobs.shift()); )
     await j().catch((e) => { failed++; console.log('✗', e.message.split('\n')[0]); });
